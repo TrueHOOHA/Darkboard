@@ -20,12 +20,22 @@ def create_player(store: Store, name: str):
     )
 
 
-def test_game_kind_is_closed_with_chinese_label_and_safe_parse() -> None:
+def test_game_kind_is_closed_with_chinese_labels_and_safe_parse() -> None:
     assert GameKind.CHESS.value == "chess"
     assert GameKind.CHESS.label == "国际象棋"
+    assert GameKind.CHESS.first_side_label == "白方"
+    assert GameKind.CHESS.outcome_label("white_win") == "白方胜"
+    assert GameKind.XIANGQI.value == "xiangqi"
+    assert GameKind.XIANGQI.label == "中国象棋"
+    assert GameKind.XIANGQI.first_side_label == "红方"
+    assert GameKind.XIANGQI.second_side_label == "黑方"
+    assert GameKind.XIANGQI.outcome_label("white_win") == "红方胜"
+    assert GameKind.XIANGQI.outcome_label("black_win") == "黑方胜"
+    assert GameKind.XIANGQI.outcome_label("draw") == "和棋"
     assert GameKind.parse("chess") is GameKind.CHESS
-    assert GameKind.parse(GameKind.CHESS) is GameKind.CHESS
-    for unsupported in ("go", "xiangqi", "", "unknown"):
+    assert GameKind.parse("xiangqi") is GameKind.XIANGQI
+    assert GameKind.parse(GameKind.XIANGQI) is GameKind.XIANGQI
+    for unsupported in ("go", "", "unknown"):
         with pytest.raises(ValueError):
             GameKind.parse(unsupported)
 
@@ -35,10 +45,10 @@ def test_match_origin_accepts_legacy_strings_and_validates_combinations() -> Non
         rating_version_id="v1",
         purpose="calibration",
         batch_id=None,
-        game_kind="chess",
+        game_kind="xiangqi",
     )
     assert origin.purpose is MatchPurpose.CALIBRATION
-    assert origin.game_kind is GameKind.CHESS
+    assert origin.game_kind is GameKind.XIANGQI
 
     with pytest.raises(ValueError):
         MatchOrigin.calibration("v1", game_kind="go")
@@ -51,12 +61,14 @@ def test_start_calibration_rejects_unsupported_game_kind_before_creating_records
 ) -> None:
     store = Store(tmp_path / "var")
     try:
+        white = create_player(store, "White")
+        black = create_player(store, "Black")
         runner = MatchRunner(store, {})
-        for game_kind in ("go", "xiangqi", "unknown", ""):
+        for game_kind in ("go", "unknown", ""):
             with pytest.raises(ValueError):
                 runner.start_calibration(
                     name=f"bad-{game_kind or 'empty'}",
-                    player_ids=["p1", "p2"],
+                    player_ids=[white.id, black.id],
                     game_kind=game_kind,
                 )
         assert store.ratings.list_versions() == []
@@ -73,20 +85,23 @@ def test_match_store_checks_version_game_kind_for_calibration_and_candidate(
     try:
         white = create_player(store, "White")
         black = create_player(store, "Black")
-        version = store.ratings.create_version(name="v1", player_ids=[white.id, black.id])
+        version = store.ratings.create_version(
+            name="v1", player_ids=[white.id, black.id], game_kind="xiangqi"
+        )
         match = store.matches.create(
             pair_id="pair-1",
             white_id=white.id,
             black_id=black.id,
-            origin=MatchOrigin.calibration(version.id),
+            origin=MatchOrigin.calibration(version.id, game_kind=version.game_kind),
         )
-        assert match.game_kind is GameKind.CHESS
+        assert match.game_kind is GameKind.XIANGQI
         assert match.purpose is MatchPurpose.CALIBRATION
 
         connection = sqlite3.connect(data_dir / "darkboard.db")
         try:
             connection.execute(
-                "UPDATE rating_versions SET game_kind = 'go' WHERE id = ?", (version.id,)
+                "UPDATE rating_versions SET game_kind = 'chess' WHERE id = ?",
+                (version.id,),
             )
             connection.commit()
         finally:
@@ -98,15 +113,178 @@ def test_match_store_checks_version_game_kind_for_calibration_and_candidate(
                 pair_id="pair-2",
                 white_id=white.id,
                 black_id=black.id,
-                origin=MatchOrigin.calibration(version.id),
+                origin=MatchOrigin.calibration(version.id, game_kind="xiangqi"),
             )
         with pytest.raises(ValueError):
             store.matches.create(
                 pair_id="pair-3",
                 white_id=white.id,
                 black_id=black.id,
-                origin=MatchOrigin.candidate(version.id, "batch-1"),
+                origin=MatchOrigin.candidate(
+                    version.id, "batch-1", game_kind="xiangqi"
+                ),
             )
         assert len(store.matches.list_all()) == before
+    finally:
+        store.close()
+
+
+def test_rating_version_names_are_namespaced_by_game_kind(tmp_path) -> None:
+    store = Store(tmp_path / "var")
+    try:
+        white = create_player(store, "White")
+        black = create_player(store, "Black")
+        chess_version = store.ratings.create_version(
+            name="v1", player_ids=[white.id, black.id], game_kind="chess"
+        )
+        xiangqi_version = store.ratings.create_version(
+            name="v1", player_ids=[white.id, black.id], game_kind="xiangqi"
+        )
+        assert chess_version.game_kind is GameKind.CHESS
+        assert xiangqi_version.game_kind is GameKind.XIANGQI
+        assert chess_version.id != xiangqi_version.id
+        with pytest.raises(sqlite3.IntegrityError):
+            store.ratings.create_version(
+                name="v1", player_ids=[white.id, black.id], game_kind="chess"
+            )
+    finally:
+        store.close()
+
+
+def test_legacy_global_version_name_uniqueness_migrates_to_per_kind(tmp_path) -> None:
+    data_dir = tmp_path / "var"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(data_dir / "darkboard.db")
+    try:
+        connection.executescript(
+            """
+            CREATE TABLE players (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                temperature REAL,
+                max_tokens INTEGER NOT NULL,
+                script TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE rating_versions (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                finalized_at TEXT
+            );
+            CREATE TABLE rating_version_members (
+                rating_version_id TEXT NOT NULL,
+                player_id TEXT NOT NULL,
+                PRIMARY KEY (rating_version_id, player_id),
+                FOREIGN KEY (rating_version_id) REFERENCES rating_versions(id),
+                FOREIGN KEY (player_id) REFERENCES players(id)
+            );
+            CREATE TABLE reference_ratings (
+                rating_version_id TEXT NOT NULL,
+                player_id TEXT NOT NULL,
+                rating REAL,
+                ci_low REAL,
+                ci_high REAL,
+                effective_games INTEGER NOT NULL,
+                duplicate_games INTEGER NOT NULL,
+                PRIMARY KEY (rating_version_id, player_id)
+            );
+            """
+        )
+        for player_id, name in (("p1", "Legacy One"), ("p2", "Legacy Two")):
+            connection.execute(
+                """
+                INSERT INTO players (
+                    id, name, provider, model, base_url, temperature,
+                    max_tokens, script, created_at
+                ) VALUES (?, ?, 'mock', 'scripted-v1', 'https://api.openai.com/v1',
+                          0.0, 256, 'resign', '2026-01-01T00:00:00+00:00')
+                """,
+                (player_id, name),
+            )
+        connection.execute(
+            """
+            INSERT INTO rating_versions (id, name, status, created_at, finalized_at)
+            VALUES ('legacy-v1', 'v1', 'ready',
+                    '2026-01-01T00:00:00+00:00', '2026-01-01T00:01:00+00:00')
+            """
+        )
+        connection.executemany(
+            "INSERT INTO rating_version_members (rating_version_id, player_id) VALUES (?, ?)",
+            [("legacy-v1", "p1"), ("legacy-v1", "p2")],
+        )
+        connection.execute(
+            """
+            INSERT INTO reference_ratings (
+                rating_version_id, player_id, rating, ci_low, ci_high,
+                effective_games, duplicate_games
+            ) VALUES ('legacy-v1', 'p1', 1510.0, 1490.0, 1530.0, 2, 0)
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    store = Store(data_dir)
+    try:
+        legacy = store.ratings.get_version("legacy-v1")
+        assert legacy is not None
+        assert legacy.name == "v1"
+        assert legacy.game_kind is GameKind.CHESS
+        assert legacy.status == "ready"
+        assert store.ratings.reference_rating_map("legacy-v1") == {"p1": 1510.0}
+        member_ids = {member.id for member in store.ratings.reference_members("legacy-v1")}
+        assert member_ids == {"p1", "p2"}
+        same_name = store.ratings.create_version(
+            name="v1", player_ids=["p1", "p2"], game_kind="xiangqi"
+        )
+        assert same_name.game_kind is GameKind.XIANGQI
+    finally:
+        store.close()
+
+
+def test_evaluation_rejects_candidate_that_is_a_reference_member(tmp_path) -> None:
+    store = Store(tmp_path / "var")
+    try:
+        white = create_player(store, "White")
+        black = create_player(store, "Black")
+        version = store.ratings.create_version(
+            name="v1", player_ids=[white.id, black.id], game_kind="xiangqi"
+        )
+        from darkboard.rating import RatingEstimate
+
+        store.ratings.save_reference_ratings(
+            version.id,
+            {
+                white.id: RatingEstimate(
+                    player_id=white.id,
+                    rating=1510.0,
+                    ci_low=1500.0,
+                    ci_high=1520.0,
+                    effective_games=2,
+                    duplicate_games=0,
+                ),
+                black.id: RatingEstimate(
+                    player_id=black.id,
+                    rating=1490.0,
+                    ci_low=1480.0,
+                    ci_high=1500.0,
+                    effective_games=2,
+                    duplicate_games=0,
+                ),
+            },
+        )
+        runner = MatchRunner(store, {})
+        with pytest.raises(ValueError, match="reference member"):
+            runner.start_evaluation(
+                rating_version_id=version.id,
+                candidate_id=white.id,
+                pairs_per_reference=1,
+            )
+        assert store.matches.list_all() == []
     finally:
         store.close()

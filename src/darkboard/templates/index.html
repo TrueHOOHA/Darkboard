@@ -4,49 +4,97 @@
   <div>
     <p class="eyebrow">OUTCOME-ONLY EVALUATION</p>
     <h1>AI 盲棋综合评分</h1>
-    <p class="page-description">规则遵循、状态记忆、文字理解与决策的综合结果。没有过程分，只有经得起复核的胜负。</p>
+    <p class="page-description">规则遵循、状态记忆、文字理解与决策的综合结果。没有过程分，只有经得起复核的胜负；不同棋种的 Elo 独立展示，不互相比较或平均。</p>
   </div>
   <div class="header-actions">
     <button class="secondary-button" id="configure-player" type="button">配置 AI</button>
-    <button class="secondary-button" id="new-evaluation" type="button" {% if not selected_version or selected_version.status != 'ready' or not candidates or not has_reference_ratings %}disabled{% endif %}>评测候选 AI</button>
+    <button class="secondary-button" id="new-evaluation" type="button" {% if not evaluation_versions %}disabled{% endif %}>评测候选 AI</button>
     <button class="primary-button" id="calibrate-pool" type="button" {% if players|length < 2 %}disabled{% endif %}>校准参考池</button>
   </div>
 </header>
-<section class="metric-strip" aria-label="评价摘要">
-  <div><span>当前版本</span><strong>{{ selected_version.name if selected_version else '尚未校准' }}</strong></div>
-  <div><span>有效对局</span><strong>{{ effective_games }}</strong></div>
-  <div><span>评价棋种</span><strong>{{ selected_version.game_kind.label if selected_version else '国际象棋' }}</strong></div>
+<section class="metric-strip" aria-label="各棋种评价摘要">
+  {% for column in columns %}
+  <div data-summary-kind="{{ column.compact_kind }}">
+    <span>{{ column.label }}</span>
+    <strong>{% if column.placeholder %}暂无评分{% elif column.version %}{{ column.version.name }}{% else %}尚未校准{% endif %}</strong>
+    <small class="summary-status">{% if column.placeholder %}暂无评分{% elif column.calibrating %}校准中{% elif column.ready %}参考分已冻结{% else %}等待校准{% endif %}</small>
+    {% if not column.placeholder %}<small class="summary-games">有效对局 <b data-summary-effective>{{ column.effective_games }}</b></small>{% endif %}
+  </div>
+  {% endfor %}
 </section>
-<p class="rating-scope-note">每个评分版本只属于一个棋种；不同棋种的 Elo 不比较、不平均。当前评分：{{ selected_version.game_kind.label if selected_version else '国际象棋' }}。</p>
-{% if versions %}
-<div class="version-toolbar"><label>评分版本<select id="rating-version-selector">{% for version in versions %}<option value="{{ version.id }}" {% if selected_version and version.id == selected_version.id %}selected{% endif %}>{{ version.game_kind.label }} · {{ version.name }} · {{ {'calibrating': '校准中', 'ready': '已冻结'}[version.status] }}</option>{% endfor %}</select></label><span id="version-status" class="dh-status" data-state="{{ 'wait' if selected_version.status == 'calibrating' else 'live' }}">{{ '正在积累评分证据' if selected_version.status == 'calibrating' else '参考分已冻结' }}</span></div>
-{% endif %}
+<p class="rating-scope-note">每个评分版本只属于一个棋种；不同棋种的 Elo 不比较、不平均。围棋尚未接入，仅显示“暂无评分”。</p>
+{% if players %}
+<div class="matrix-toolbar">
+  <label>排序依据<select id="rating-sort" aria-label="排序依据">
+    <option value="name" {% if sort == 'name' %}selected{% endif %}>AI 名称</option>
+    <option value="chess" {% if sort == 'chess' %}selected{% endif %}>国际象棋 Elo</option>
+    <option value="xiangqi" {% if sort == 'xiangqi' %}selected{% endif %}>中国象棋 Elo</option>
+  </select></label>
+  <span id="version-status" class="dh-status" data-state="{{ 'wait' if rating_pending else 'live' }}">{{ '正在积累评分证据' if rating_pending else '本地数据已加载' }}</span>
+</div>
 <div id="rating-data" {% if rating_pending %}data-rating-running{% endif %}>
-{% if selected_version and entries %}
 <section class="table-panel rating-panel" aria-label="Elo 排行榜">
-  <table id="rating-table" class="match-table">
-    <thead><tr><th>排名</th><th>AI Player</th><th>角色</th><th>Elo 综合评分</th><th>不确定性</th><th>有效对局</th><th>重复</th></tr></thead>
-    <tbody>{% for entry in entries %}<tr>
-      <td>{{ loop.index if entry.rating is not none else '—' }}</td>
-      <td><strong class="rating-name">{{ entry.name }}</strong></td>
-      <td><span class="badge">{{ '参考' if entry.kind == 'reference' else '候选' }}</span></td>
-      <td>{% if entry.rating is not none %}<span class="rating-value" data-rating="{{ '%.6f'|format(entry.rating) }}">{{ '%.1f'|format(entry.rating) }}</span>{% else %}暂无评分{% endif %}</td>
-      <td>{% if entry.ci_low is not none and entry.ci_high is not none %}<span class="ci-label">95% CI</span> <span class="ci-value">{{ '%.0f'|format(entry.ci_low) }}–{{ '%.0f'|format(entry.ci_high) }}</span>{% else %}—{% endif %}</td>
-      <td><span data-effective-games>{{ entry.effective_games }}</span></td><td><span data-duplicate-games>{{ entry.duplicate_games }}</span></td>
-    </tr>{% endfor %}</tbody>
+  <table id="rating-table" class="match-table rating-matrix">
+    <thead>
+      <tr>
+        <th>AI Player</th>
+        {% for column in columns %}
+        <th data-kind="{{ column.compact_kind }}">
+          <span class="matrix-kind">{{ column.label }}</span>
+          {% if column.versions %}
+          <select class="version-selector" data-param="{{ column.param }}" aria-label="{{ column.label }}评分版本">
+            {% for version in column.versions %}
+            <option value="{{ version.id }}" {% if column.version and version.id == column.version.id %}selected{% endif %}>{{ version.name }} · {{ '校准中' if version.status == 'calibrating' else '已冻结' }}</option>
+            {% endfor %}
+          </select>
+          {% endif %}
+          <span class="matrix-column-status">{{ '校准中' if column.calibrating else ('参考分已冻结' if column.ready else '暂无评分') }}</span>
+          {% if not column.placeholder %}<small class="matrix-games">有效对局 <b data-column-effective>{{ column.effective_games }}</b></small>{% endif %}
+        </th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-player-id="{{ row.player.id }}">
+        <td><strong class="rating-name">{{ row.player.name }}</strong></td>
+        {% for cell in row.cells %}
+        {% set column = cell.column %}
+        <td data-cell-kind="{{ column.compact_kind }}">
+          {% if column.placeholder %}
+          <span class="cell-unrated">暂无评分</span>
+          {% elif column.calibrating %}
+          <span class="pending-label">校准中</span>
+          {% elif cell.entry %}
+          <span class="badge">{{ '参考' if cell.entry.kind == 'reference' else '候选' }}</span>
+          {% if cell.entry.rating is not none %}
+          <span class="rating-value" data-rating="{{ '%.6f'|format(cell.entry.rating) }}">{{ '%.1f'|format(cell.entry.rating) }}</span>
+          <span class="cell-detail"><span class="ci-label">95% CI</span> <span class="ci-value">{{ '%.0f'|format(cell.entry.ci_low) }}–{{ '%.0f'|format(cell.entry.ci_high) }}</span></span>
+          {% else %}
+          <span class="cell-unrated">暂无评分</span>
+          {% endif %}
+          <span class="cell-detail">有效对局 <span data-effective-games>{{ cell.entry.effective_games }}</span> · 重复 <span data-duplicate-games>{{ cell.entry.duplicate_games }}</span></span>
+          {% else %}
+          <span class="cell-unrated">暂无评分</span>
+          {% endif %}
+        </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
   </table>
 </section>
-{% elif selected_version %}
-<div class="calibrating-panel"><span class="dh-status" data-state="wait">校准进行中</span><h2>正在生成 {{ selected_version.name }} 的参考分</h2><p>参考池内部正在完成交换先后手的对局。页面会自动刷新，无需命令行。</p></div>
+</div>
 {% else %}
+<div class="rating-data">
 <div class="dh-empty">
   <div class="dh-empty-top" aria-hidden="true"></div>
   <div class="dh-empty-art" aria-hidden="true"><span></span><span></span><span><i></i><b></b><b></b></span></div>
   <p class="dh-empty-title">还没有评分证据</p><p class="dh-empty-text">先配置两名 AI，完成一盘可复核的盲棋。</p>
   <div class="dh-empty-actions"><button class="dh-empty-action" type="button" data-open-player-dialog>配置 AI</button></div>
 </div>
-{% endif %}
 </div>
+{% endif %}
 {% if players %}
 <section class="panel" aria-labelledby="players-heading"><div class="panel-heading"><div><p class="eyebrow">FIXED CONFIGURATIONS</p><h2 id="players-heading">已配置 AI</h2></div></div><div class="player-grid">
   {% for player in players %}<article class="player-card" data-player-id="{{ player.id }}"><div><h3>{{ player.name }}</h3><p>{{ player.model }}</p></div><div class="player-card-actions">
@@ -87,18 +135,19 @@
 </dialog>
 <dialog id="calibration-dialog" class="dialog small-dialog" aria-label="校准 Reference Pool">
   <form id="calibration-form"><header class="dialog-header"><div><p class="eyebrow">VERSIONED REFERENCE POOL</p><h2>校准 Reference Pool</h2></div><button class="icon-button" type="button" data-close-calibration aria-label="关闭">×</button></header>
-    <p class="dialog-description">所选 AI 两两进行交换颜色的对局。全部结束后批量估计 Elo，以平均分 1500 为锚点冻结。</p>
+    <p class="dialog-description">所选 AI 两两进行交换先后手的对局。全部结束后批量估计 Elo，以平均分 1500 为锚点冻结；每个版本只属于所选棋种。</p>
+    <label class="standalone-field">棋种<select name="game_kind"><option value="chess">国际象棋</option><option value="xiangqi">中国象棋</option></select></label>
     <label class="standalone-field">版本名称<input name="name" required maxlength="80" value="v1"></label>
     <fieldset class="pool-selector"><legend>参考 AI</legend>{% for player in players %}<label><input type="checkbox" name="player_ids" value="{{ player.id }}" aria-label="{{ player.name }}"><span>{{ player.name }}</span><small>{{ player.model }}</small></label>{% endfor %}</fieldset>
     <p class="form-error" role="alert" hidden></p><footer class="dialog-actions"><button class="secondary-button" type="button" data-close-calibration>取消</button><button class="primary-button" type="submit">开始校准</button></footer>
   </form>
 </dialog>
-{% if selected_version and selected_version.status == 'ready' %}
-<dialog id="evaluation-dialog" class="dialog small-dialog" aria-label="评测候选 AI">
+{% if evaluation_versions %}
+<dialog id="evaluation-dialog" class="dialog small-dialog" aria-label="评测候选 AI" data-evaluation-versions='{{ evaluation_versions|tojson }}'>
   <form id="evaluation-form"><header class="dialog-header"><div><p class="eyebrow">FROZEN REFERENCES</p><h2>评测候选 AI</h2></div><button class="icon-button" type="button" data-close-evaluation aria-label="关闭">×</button></header>
-    <p class="dialog-description">候选 AI 与 {{ selected_version.name }} 中每名有评分参考 AI 对局。分数按累计有效证据持续重估。</p>
-    <input type="hidden" name="rating_version_id" value="{{ selected_version.id }}">
-    <label class="standalone-field">候选 AI<select name="candidate_id">{% for player in candidates %}<option value="{{ player.id }}">{{ player.name }}</option>{% endfor %}</select></label>
+    <p class="dialog-description">选择已冻结的评分版本；候选 AI 与版本内每名有评分参考 AI 对局。分数按累计有效证据持续重估，候选不能是该版本的参考成员。</p>
+    <label class="standalone-field">评分版本<select name="rating_version_id" id="evaluation-version-select">{% for version in evaluation_versions %}<option value="{{ version.id }}">{{ version.label }}</option>{% endfor %}</select></label>
+    <label class="standalone-field">候选 AI<select name="candidate_id" id="evaluation-candidate-select">{% for candidate in evaluation_versions[0].candidates %}<option value="{{ candidate.id }}">{{ candidate.name }}</option>{% endfor %}</select></label>
     <label class="standalone-field">每名参考 AI 的 Paired Match 组数<input name="pairs_per_reference" type="number" value="1" min="1" max="1000"></label>
     <p class="form-error" role="alert" hidden></p><footer class="dialog-actions"><button class="secondary-button" type="button" data-close-evaluation>取消</button><button class="primary-button" type="submit">开始评测</button></footer>
   </form>

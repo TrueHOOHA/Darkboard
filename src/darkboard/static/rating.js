@@ -1,7 +1,25 @@
-const versionSelector = document.querySelector("#rating-version-selector");
-if (versionSelector) {
-  versionSelector.addEventListener("change", () => {
-    window.location.href = `/?version=${encodeURIComponent(versionSelector.value)}`;
+const updateQuery = (changes) => {
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null || value === "") url.searchParams.delete(key);
+    else url.searchParams.set(key, value);
+  }
+  window.location.href = url.toString();
+};
+
+document.querySelectorAll(".version-selector").forEach((selector) => {
+  selector.addEventListener("change", () => {
+    const param = selector.dataset.param;
+    const changes = { [param]: selector.value };
+    if (param === "chess_version") changes.version = null;
+    updateQuery(changes);
+  });
+});
+
+const sortSelector = document.querySelector("#rating-sort");
+if (sortSelector) {
+  sortSelector.addEventListener("change", () => {
+    updateQuery({ sort: sortSelector.value === "name" ? null : sortSelector.value });
   });
 }
 
@@ -18,21 +36,45 @@ if (calibrationDialog) {
       }
     },
     buildPayload: (values) => ({
+      game_kind: values.get("game_kind"),
       name: values.get("name"),
       player_ids: values.getAll("player_ids"),
     }),
-    onSuccess: (body) => { window.location.href = `/?version=${body.version.id}`; },
+    onSuccess: (body) => {
+      const param = body.version.game_kind === "xiangqi" ? "xiangqi_version" : "chess_version";
+      window.location.href = `/?${param}=${body.version.id}`;
+    },
     fallbackError: "无法启动校准",
   });
 }
 
 const evaluationDialog = document.querySelector("#evaluation-dialog");
 if (evaluationDialog) {
+  const versions = JSON.parse(evaluationDialog.dataset.evaluationVersions || "[]");
+  const versionSelect = evaluationDialog.querySelector("#evaluation-version-select");
+  const candidateSelect = evaluationDialog.querySelector("#evaluation-candidate-select");
+  const syncCandidates = () => {
+    const selected = versions.find((version) => version.id === versionSelect.value);
+    candidateSelect.replaceChildren();
+    (selected ? selected.candidates : []).forEach((candidate) => {
+      const option = document.createElement("option");
+      option.value = candidate.id;
+      option.textContent = candidate.name;
+      candidateSelect.append(option);
+    });
+  };
+  versionSelect.addEventListener("change", syncCandidates);
+
   window.DarkboardForms.wireFormDialog({
     dialog: evaluationDialog,
     openers: "#new-evaluation",
     closeSelector: "[data-close-evaluation]",
     endpoint: "/api/evaluations",
+    onOpen: syncCandidates,
+    validate: (values) => {
+      if (!values.get("rating_version_id")) throw new Error("请选择评分版本。");
+      if (!values.get("candidate_id")) throw new Error("该评分版本暂无可用候选 AI。");
+    },
     buildPayload: (values) => ({
       rating_version_id: values.get("rating_version_id"),
       candidate_id: values.get("candidate_id"),

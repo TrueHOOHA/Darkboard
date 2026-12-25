@@ -1,17 +1,17 @@
 {% extends "base.html" %}
 {% block title %}盲棋对局 · Darkboard{% endblock %}
 {% block content %}
-<div id="match-detail" data-match-id="{{ match.id }}" data-match-status="{{ match.status }}">
+<div id="match-detail" data-match-id="{{ match.id }}" data-match-status="{{ match.status }}" data-game-kind="{{ match.game_kind.value }}" data-first-side="{{ match.game_kind.first_side_label }}" data-second-side="{{ match.game_kind.second_side_label }}">
   <header class="page-header">
-    <div><p class="eyebrow">HUMAN-ONLY SPECTATOR VIEW</p><h1>盲棋对局</h1><p class="page-description"><span class="white-dot"></span>{{ match.white_name }} <span class="versus">VS</span> {{ match.black_name }}<br>你看到的是全知棋盘；双方 AI 仍只见各自的文字。</p></div>
+    <div><p class="eyebrow">HUMAN-ONLY SPECTATOR VIEW</p><h1>盲棋对局</h1><p class="page-description"><span class="side-dot side-dot-first"></span>{{ match.white_name }} <span class="versus">VS</span> {{ match.black_name }}<br>{{ match.game_kind.label }} · 你看到的是全知棋盘；双方 AI 仍只见各自的文字。</p></div>
     <div class="match-actions"><span id="match-status" class="badge">{{ {'running': '进行中', 'completed': '已完成', 'invalid': '无效'}[match.status] }}</span><a class="secondary-button download-button" href="/matches/{{ match.id }}/transcript">下载 JSONL</a></div>
   </header>
   <div class="game-layout">
     <section class="board-panel" aria-label="棋盘与回放">
-      <div class="player-ruler"><span>黑方</span><strong>{{ match.black_name }}</strong></div>
+      <div class="player-ruler" data-ruler="top"><span>{{ match.game_kind.second_side_label }}</span><strong>{{ match.black_name }}</strong></div>
       <div id="chessboard" class="chessboard" role="grid" aria-label="人类全知棋盘"></div>
-      <div class="board-status-row"><span id="turn-indicator" class="turn-indicator" aria-live="polite" data-turn="{{ 'ended' if match.status != 'running' else 'white' }}">{{ '对局已结束' if match.status != 'running' else '白方行动' }}</span></div>
-      <div class="player-ruler"><span>白方</span><strong>{{ match.white_name }}</strong></div>
+      <div class="board-status-row"><span id="turn-indicator" class="turn-indicator" aria-live="polite" data-turn="{{ 'ended' if match.status != 'running' else 'white' }}">{{ '对局已结束' if match.status != 'running' else match.game_kind.first_side_label ~ '行动' }}</span></div>
+      <div class="player-ruler" data-ruler="bottom"><span>{{ match.game_kind.first_side_label }}</span><strong>{{ match.white_name }}</strong></div>
       <div class="replay-controls">
         <button class="secondary-button" id="previous-move" type="button">上一步</button>
         <button class="primary-button" id="play-replay" type="button">播放</button>
@@ -24,7 +24,7 @@
     <aside class="moves-panel" aria-label="走子历史"><div class="panel-heading"><div><p class="eyebrow">ACCEPTED MOVES</p><h2>走子历史</h2></div></div><ol id="move-list" class="move-list"></ol></aside>
   </div>
   <section class="transcript-panel" aria-labelledby="dialogue-heading">
-    <div class="transcript-header"><div><p class="eyebrow">INFORMATION BOUNDARY</p><h2 id="dialogue-heading">信息隔离检查</h2></div><div class="dialogue-tabs"><button type="button" data-dialogue="white" aria-pressed="true">白方实际文字</button><button type="button" data-dialogue="black" aria-pressed="false">黑方实际文字</button><button type="button" data-dialogue="events" aria-pressed="false">裁判事件</button></div></div>
+    <div class="transcript-header"><div><p class="eyebrow">INFORMATION BOUNDARY</p><h2 id="dialogue-heading">信息隔离检查</h2></div><div class="dialogue-tabs"><button type="button" data-dialogue="white" aria-pressed="true">{{ match.game_kind.first_side_label }}实际文字</button><button type="button" data-dialogue="black" aria-pressed="false">{{ match.game_kind.second_side_label }}实际文字</button><button type="button" data-dialogue="events" aria-pressed="false">裁判事件</button></div></div>
     <div id="dialogue-view" class="dialogue-view" aria-live="polite"></div>
   </section>
 </div>

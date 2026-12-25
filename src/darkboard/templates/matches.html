@@ -7,14 +7,15 @@
 {% if not matches %}<p class="empty-inline">暂无对局。</p>{% endif %}
 <div class="table-panel" {% if matches|selectattr('status', 'equalto', 'running')|list %}data-match-running{% endif %}>
   <table class="match-table">
-    <thead><tr><th>白方</th><th>黑方</th><th>状态</th><th>结果</th><th>着数</th><th><span class="sr-only">操作</span></th></tr></thead>
+    <thead><tr><th>棋种</th><th>先手方</th><th>后手方</th><th>状态</th><th>结果</th><th>着数</th><th><span class="sr-only">操作</span></th></tr></thead>
     <tbody>
       {% for match in matches %}
-      <tr data-match-id="{{ match.id }}">
+      <tr data-match-id="{{ match.id }}" data-game-kind="{{ match.game_kind.value }}">
+        <td><span class="badge" data-game-kind>{{ match.game_kind.label }}</span></td>
         <td><a class="match-player" href="/matches/{{ match.id }}">{{ match.white_name }}</a></td>
         <td><a class="match-player" href="/matches/{{ match.id }}">{{ match.black_name }}</a></td>
         <td>{{ {'running': '进行中', 'completed': '已完成', 'invalid': '无效'}[match.status] }}</td>
-        <td>{% if match.outcome %}{{ {'white_win': '白方胜', 'black_win': '黑方胜', 'draw': '和棋'}[match.outcome] }}{% else %}—{% endif %}{% if match.duplicate_of %}<span class="badge">重复</span>{% endif %}</td>
+        <td>{% if match.outcome %}{{ match.game_kind.outcome_label(match.outcome) }}{% else %}—{% endif %}{% if match.duplicate_of %}<span class="badge">重复</span>{% endif %}</td>
         <td>{{ match.plies }}</td>
         <td><a class="text-link" href="/matches/{{ match.id }}">观战 / 回放</a></td>
       </tr>
@@ -28,9 +29,10 @@
   <form id="match-form">
     <header class="dialog-header"><div><p class="eyebrow">COLOUR-SWAPPED PAIR</p><h2>启动 Paired Match</h2></div><button class="icon-button" type="button" data-close-match aria-label="关闭">×</button></header>
     <p class="dialog-description">从标准初始局面开始，连续进行两盘并交换先后手。不提供预设开局。</p>
+    <label class="standalone-field">棋种<select name="game_kind" id="match-game-kind"><option value="chess">国际象棋</option><option value="xiangqi">中国象棋</option></select></label>
     <div class="form-grid">
-      <label>白方 AI<select name="white_id" required>{% for player in players %}<option value="{{ player.id }}">{{ player.name }}</option>{% endfor %}</select></label>
-      <label>黑方 AI<select name="black_id" required>{% for player in players %}<option value="{{ player.id }}">{{ player.name }}</option>{% endfor %}</select></label>
+      <label><span data-first-side-label>白方 AI</span><select name="white_id" required>{% for player in players %}<option value="{{ player.id }}">{{ player.name }}</option>{% endfor %}</select></label>
+      <label><span data-second-side-label>黑方 AI</span><select name="black_id" required>{% for player in players %}<option value="{{ player.id }}">{{ player.name }}</option>{% endfor %}</select></label>
     </div>
     <p class="form-error" role="alert" hidden></p>
     <footer class="dialog-actions"><button class="secondary-button" type="button" data-close-match>取消</button><button class="primary-button" type="submit">启动 Paired Match</button></footer>

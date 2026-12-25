@@ -89,6 +89,11 @@ class MatchRunner:
         version = self._store.ratings.get_version(rating_version_id)
         if version is None:
             raise ValueError("The rating version does not exist.")
+        reference_ids = {
+            member.id for member in self._store.ratings.reference_members(rating_version_id)
+        }
+        if candidate_id in reference_ids:
+            raise ValueError("A candidate cannot be a reference member of its rating version.")
         batch = self._store.ratings.create_batch(
             rating_version_id=rating_version_id,
             candidate_id=candidate_id,
@@ -174,7 +179,12 @@ class MatchRunner:
             white = self._build_player(self._require_player(record.white_id))
             black = self._build_player(self._require_player(record.black_id))
             players.extend([white, black])
-            result = await MatchService(white=white, black=black, on_event=on_event).run()
+            result = await MatchService(
+                white=white,
+                black=black,
+                game_kind=record.game_kind,
+                on_event=on_event,
+            ).run()
             self._store.matches.finish(record.id, result, self._fingerprint(result.events))
             if final_event is not None:
                 self._publish(record.id, final_event)

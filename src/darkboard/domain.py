@@ -6,17 +6,51 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, Self
 
-__all__ = ["DuplicateIdentity", "GameKind", "MatchPurpose"]
+__all__ = [
+    "DuplicateIdentity",
+    "GameKind",
+    "MatchPurpose",
+    "MatchStatus",
+    "Outcome",
+    "TerminationReason",
+]
 
 
 class GameKind(StrEnum):
     """Closed set of game kinds supported by the current implementation."""
 
     CHESS = "chess"
+    XIANGQI = "xiangqi"
 
     @property
     def label(self) -> str:
-        return "国际象棋"
+        if self is GameKind.CHESS:
+            return "国际象棋"
+        return "中国象棋"
+
+    @property
+    def first_side_label(self) -> str:
+        return "白方" if self is GameKind.CHESS else "红方"
+
+    @property
+    def second_side_label(self) -> str:
+        return "黑方"
+
+    def side_label(self, actor: str) -> str:
+        if actor == "white":
+            return self.first_side_label
+        if actor == "black":
+            return self.second_side_label
+        raise ValueError(f"unknown side actor: {actor!r}")
+
+    def outcome_label(self, outcome: str | None) -> str:
+        if outcome == "white_win":
+            return f"{self.first_side_label}胜"
+        if outcome == "black_win":
+            return f"{self.second_side_label}胜"
+        if outcome == "draw":
+            return "和棋"
+        return "—"
 
     @classmethod
     def parse(cls, value: GameKind | str) -> GameKind:
@@ -26,6 +60,33 @@ class GameKind(StrEnum):
             return cls(value)
         except ValueError:
             raise ValueError(f"unsupported game kind: {value!r}") from None
+
+
+class MatchStatus(StrEnum):
+    COMPLETED = "completed"
+    INVALID = "invalid"
+
+
+class Outcome(StrEnum):
+    WHITE_WIN = "white_win"
+    BLACK_WIN = "black_win"
+    DRAW = "draw"
+
+
+class TerminationReason(StrEnum):
+    CHECKMATE = "checkmate"
+    STALEMATE = "stalemate"
+    INSUFFICIENT_MATERIAL = "insufficient_material"
+    REPETITION = "repetition"
+    PERPETUAL_CHECK = "perpetual_check"
+    MOVE_COUNT_DRAW = "move_count_draw"
+    AUTOMATIC_DRAW = "automatic_draw"
+    MOVE_LIMIT = "move_limit"
+    RESIGNATION = "resignation"
+    ILLEGAL_MOVES = "illegal_moves"
+    TIMEOUT = "timeout"
+    REFUSAL = "refusal"
+    INFRASTRUCTURE = "infrastructure"
 
 
 class MatchPurpose(StrEnum):

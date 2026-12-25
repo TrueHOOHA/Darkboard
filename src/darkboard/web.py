@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
@@ -13,12 +13,20 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
+from darkboard.domain import GameKind
 from darkboard.runner import MatchRunner
-from darkboard.storage.records import PlayerRecord, public_match, public_player
+from darkboard.storage.records import (
+    MatchOrigin,
+    PlayerRecord,
+    RatingVersionRecord,
+    public_match,
+    public_player,
+)
 from darkboard.store import Store
 
 PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
+MATRIX_GAME_KINDS = (GameKind.CHESS, GameKind.XIANGQI)
 
 
 class PlayerRequest(BaseModel):
@@ -39,11 +47,13 @@ class ApiKeyRequest(BaseModel):
 class MatchRequest(BaseModel):
     white_id: str
     black_id: str
+    game_kind: str = GameKind.CHESS.value
 
 
 class CalibrationRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     player_ids: list[str] = Field(min_length=2)
+    game_kind: str = GameKind.CHESS.value
 
 
 class EvaluationRequest(BaseModel):
@@ -68,6 +78,12 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                     ),
                 )
 
+    def parse_request_game_kind(value: str) -> GameKind:
+        try:
+            return GameKind.parse(value)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
@@ -85,38 +101,129 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
     async def leaderboard(request: Request) -> HTMLResponse:
         players = store.players.list_all()
         versions = store.ratings.list_versions()
-        requested_version = request.query_params.get("version")
-        selected = store.ratings.get_version(requested_version) if requested_version else None
-        if selected is None and versions:
-            selected = versions[0]
-        entries = store.ratings.leaderboard(selected.id) if selected is not None else []
-        reference_ids = (
-            {player.id for player in store.ratings.reference_members(selected.id)}
-            if selected is not None
-            else set()
+        versions_by_kind = {
+            kind: [version for version in versions if version.game_kind is kind]
+            for kind in MATRIX_GAME_KINDS
+        }
+
+        def selected_version(kind: GameKind) -> RatingVersionRecord | None:
+            requested_id = request.query_params.get(f"{kind.value}_version")
+            if kind is GameKind.CHESS and requested_id is None:
+                requested_id = request.query_params.get("version")
+            if requested_id:
+                candidate = store.ratings.get_version(requested_id)
+                if candidate is not None and candidate.game_kind is kind:
+                    return candidate
+            options = versions_by_kind[kind]
+            return options[0] if options else None
+
+        columns: list[dict[str, Any]] = []
+        for kind in MATRIX_GAME_KINDS:
+            version = selected_version(kind)
+            entries_list = (
+                store.ratings.leaderboard(version.id) if version is not None else []
+            )
+            columns.append(
+                {
+                    "kind": kind,
+                    "label": kind.label,
+                    "version": version,
+                    "versions": versions_by_kind[kind],
+                    "entries": {entry.player_id: entry for entry in entries_list},
+                    "effective_games": (
+                        store.matches.effective_match_count(version.id)
+                        if version is not None
+                        else 0
+                    ),
+                    "calibrating": version is not None
+                    and version.status == "calibrating",
+                    "ready": version is not None and version.status == "ready",
+                    "placeholder": False,
+                    "param": f"{kind.value}_version",
+                    "compact_kind": kind.value,
+                }
+            )
+        columns.append(
+            {
+                "kind": None,
+                "label": "围棋",
+                "version": None,
+                "versions": [],
+                "entries": {},
+                "effective_games": 0,
+                "calibrating": False,
+                "ready": False,
+                "placeholder": True,
+                "param": None,
+                "compact_kind": "go",
+            }
         )
-        has_reference_ratings = bool(
-            selected is not None
-            and selected.status == "ready"
-            and store.ratings.reference_rating_map(selected.id)
+
+        evaluation_versions: list[dict[str, Any]] = []
+        for version in versions:
+            if version.status != "ready":
+                continue
+            references = store.ratings.reference_rating_map(version.id)
+            if not references:
+                continue
+            member_ids = {
+                member.id for member in store.ratings.reference_members(version.id)
+            }
+            evaluation_versions.append(
+                {
+                    "id": version.id,
+                    "label": f"{version.game_kind.label} · {version.name}",
+                    "candidates": [
+                        {"id": player.id, "name": player.name}
+                        for player in players
+                        if player.id not in member_ids
+                    ],
+                }
+            )
+
+        sort_param = request.query_params.get("sort", "name")
+        sort = sort_param if sort_param in ("name", "chess", "xiangqi") else "name"
+        sort_column = next(
+            (column for column in columns if column["compact_kind"] == sort), None
         )
-        effective_games = (
-            store.matches.effective_match_count(selected.id) if selected is not None else 0
-        )
+
+        def row_sort_key(player: PlayerRecord) -> tuple[int, float, str, str]:
+            if sort_column is None:
+                return (0, 0.0, player.name.casefold(), player.id)
+            entry = sort_column["entries"].get(player.id)
+            rating = entry.rating if entry is not None else None
+            return (
+                1 if rating is None else 0,
+                -(rating if rating is not None else 0.0),
+                player.name.casefold(),
+                player.id,
+            )
+
+        rows = []
+        for player in sorted(players, key=row_sort_key):
+            cells = [
+                {
+                    "column": column,
+                    "entry": column["entries"].get(player.id)
+                    if not column["placeholder"]
+                    else None,
+                }
+                for column in columns
+            ]
+            rows.append({"player": player, "cells": cells})
+
         return TEMPLATES.TemplateResponse(
             request=request,
             name="index.html",
             context={
                 "active": "leaderboard",
                 "players": players,
-                "versions": versions,
-                "selected_version": selected,
-                "entries": entries,
-                "effective_games": effective_games,
+                "columns": columns,
+                "rows": rows,
+                "evaluation_versions": evaluation_versions,
                 "rating_pending": store.ratings.has_pending_work(),
-                "has_reference_ratings": has_reference_ratings,
                 "configured_key_ids": set(api_keys),
-                "candidates": [player for player in players if player.id not in reference_ids],
+                "sort": sort,
             },
         )
 
@@ -200,16 +307,22 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.post("/api/matches", status_code=202)
     async def start_match(payload: MatchRequest) -> dict[str, object]:
+        game_kind = parse_request_game_kind(payload.game_kind)
         white = store.players.get(payload.white_id)
         black = store.players.get(payload.black_id)
         if white is None or black is None:
             raise HTTPException(status_code=404, detail="AI Player 不存在。")
         require_api_keys([white, black])
-        records = runner.start_pair(white_id=white.id, black_id=black.id)
+        records = runner.start_pair(
+            white_id=white.id,
+            black_id=black.id,
+            origin=MatchOrigin.free(game_kind),
+        )
         return {"matches": [public_match(record) for record in records]}
 
     @app.post("/api/rating-versions", status_code=202)
     async def calibrate_pool(payload: CalibrationRequest) -> dict[str, object]:
+        game_kind = parse_request_game_kind(payload.game_kind)
         name = payload.name.strip()
         player_ids = list(dict.fromkeys(payload.player_ids))
         if not name or len(player_ids) < 2:
@@ -222,7 +335,11 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             players.append(player)
         require_api_keys(players)
         try:
-            version = runner.start_calibration(name=name, player_ids=player_ids)
+            version = runner.start_calibration(
+                name=name,
+                player_ids=player_ids,
+                game_kind=game_kind,
+            )
         except sqlite3.IntegrityError:
             raise HTTPException(status_code=409, detail="该评分版本名称已存在。") from None
         return {"version": asdict(version)}
@@ -240,6 +357,14 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             raise HTTPException(
                 status_code=409,
                 detail="该评分版本没有可用的参考评分，请先完成有效校准或选择其他版本。",
+            )
+        reference_members = {
+            member.id for member in store.ratings.reference_members(version.id)
+        }
+        if payload.candidate_id in reference_members:
+            raise HTTPException(
+                status_code=409,
+                detail="候选 AI 不能是该评分版本的参考池成员。",
             )
         reference_players: list[PlayerRecord] = []
         for reference_id in references:

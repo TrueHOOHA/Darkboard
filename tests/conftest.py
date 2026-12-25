@@ -11,13 +11,22 @@ from playwright.sync_api import Browser, Page, sync_playwright
 
 from darkboard.web import create_app
 
+_BROWSER_BLOCKED_PORTS = {6000, 6665, 6666, 6667, 6668, 6669, 10080}
+
+
+def free_port() -> int:
+    while True:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        if port not in _BROWSER_BLOCKED_PORTS:
+            return port
+
 
 @contextlib.contextmanager
 def app_server(data_dir: Path) -> Iterator[str]:
     data_dir.mkdir(parents=True, exist_ok=True)
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    port = free_port()
     app = create_app(data_dir=data_dir)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)

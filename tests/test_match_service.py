@@ -185,3 +185,275 @@ async def test_move_limit_produces_a_draw() -> None:
     assert result.outcome is Outcome.DRAW
     assert result.reason is TerminationReason.MOVE_LIMIT
     assert result.plies == 1
+
+
+XIANGQI_CHECKMATE = (
+    ["b2b6", "b6e6", "h2h6", "h6h9"],
+    ["b7e7", "f9e8", "i9i7"],
+)
+XIANGQI_STALEMATE = (
+    [
+        "b2b9",
+        "h2h9",
+        "b9b6",
+        "b6e6",
+        "a0a3",
+        "a3a6",
+        "a6a9",
+        "e6i6",
+        "a9c9",
+        "c9c5",
+        "c5i5",
+        "i5g5",
+        "g5g9",
+        "g9f9",
+        "f9f7",
+        "i6i9",
+        "f7e7",
+    ],
+    [
+        "b7b6",
+        "h7b7",
+        "b7a7",
+        "a7a3",
+        "c6c5",
+        "i6i5",
+        "i9i6",
+        "d9e8",
+        "e8d9",
+        "d9e8",
+        "g6g5",
+        "e8f7",
+        "e9d9",
+        "d9d8",
+        "d8d9",
+        "d9d8",
+    ],
+)
+XIANGQI_REPETITION = (
+    ["b0c2", "c2b0", "b0c2", "c2b0"],
+    ["b9c7", "c7b9", "b9c7", "c7b9"],
+)
+XIANGQI_PERPETUAL_CHECK = (
+    [
+        "b2b6",
+        "h2h8",
+        "b6e6",
+        "h8e8",
+        "e8c8",
+        "c8e8",
+        "e8c8",
+        "c8e8",
+    ],
+    ["h7e7", "g6g5", "e7e3", "c9e7", "e7c5", "c5e7", "e7c5", "c5e7"],
+)
+
+
+def xiangqi_service(
+    white_moves: list[str],
+    black_moves: list[str],
+    *,
+    max_plies: int = 300,
+) -> MatchService:
+    return MatchService(
+        white=ScriptedPlayer(white_moves),
+        black=ScriptedPlayer(black_moves),
+        game_kind="xiangqi",
+        max_plies=max_plies,
+    )
+
+
+@pytest.mark.anyio
+async def test_xiangqi_referee_awards_checkmate_for_red() -> None:
+    result = await xiangqi_service(*XIANGQI_CHECKMATE).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.WHITE_WIN
+    assert result.reason is TerminationReason.CHECKMATE
+    assert result.plies == 7
+    move_events = [event for event in result.events if event.kind == "move"]
+    assert [event.move_uci for event in move_events] == [
+        "b2b6",
+        "b7e7",
+        "b6e6",
+        "f9e8",
+        "h2h6",
+        "i9i7",
+        "h6h9",
+    ]
+    for event in move_events:
+        assert event.san is None
+        assert event.fen is not None
+        assert len(event.fen.split(" ")) == 6
+        assert len(event.fen.split(" ")[0].split("/")) == 10
+    assert result.events[-1].content == "completed:checkmate"
+
+
+@pytest.mark.anyio
+async def test_xiangqi_referee_awards_stalemate_as_loss() -> None:
+    result = await xiangqi_service(*XIANGQI_STALEMATE).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.WHITE_WIN
+    assert result.reason is TerminationReason.STALEMATE
+    assert result.plies == 33
+    assert result.events[-1].content == "completed:stalemate"
+
+
+@pytest.mark.anyio
+async def test_xiangqi_referee_draws_on_threefold_repetition() -> None:
+    result = await xiangqi_service(*XIANGQI_REPETITION).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.DRAW
+    assert result.reason is TerminationReason.REPETITION
+    assert result.plies == 8
+    assert result.events[-1].content == "completed:repetition"
+
+
+@pytest.mark.anyio
+async def test_xiangqi_referee_awards_perpetual_check_loss() -> None:
+    result = await xiangqi_service(*XIANGQI_PERPETUAL_CHECK).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.PERPETUAL_CHECK
+    assert result.plies == 16
+    assert result.events[-1].content == "completed:perpetual_check"
+
+
+@pytest.mark.anyio
+async def test_xiangqi_dialogues_keep_players_blind_and_identify_sides() -> None:
+    result = await xiangqi_service(*XIANGQI_CHECKMATE).run()
+
+    red_text = "\n".join(message.content for message in result.white_dialogue)
+    black_text = "\n".join(message.content for message in result.black_dialogue)
+    for text in (red_text, black_text):
+        assert "blind xiangqi" in text
+        assert "Red moves first" in text
+        assert "rnbakabnr/" not in text
+        assert "FEN:" not in text
+        assert "Legal moves:" not in text
+        assert "楚河" not in text
+        assert "帅" not in text
+        assert "将" not in text
+    assert result.white_dialogue[1].content == (
+        "You are Red. Red moves first. Submit your first move."
+    )
+    assert result.black_dialogue[1].content == (
+        "You are Black. Opponent move: b2b6. Submit your next move."
+    )
+    assert result.black_dialogue[3].content == (
+        "Opponent move: b6e6. Submit your next move."
+    )
+    assert "You are Red." not in black_text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "illegal",
+    [
+        "e0e2",  # general cannot move two ranks
+        "d0c1",  # advisor cannot leave the palace
+        "b0d1",  # horse leg b0->c0 is blocked by own elephant
+        "b2b8",  # cannon cannot jump without capturing
+        "a3a2",  # pawn cannot move backward
+        "h7e7",  # black piece on Red's turn
+        "not-a-move",
+    ],
+)
+async def test_xiangqi_illegal_response_gets_one_retry(illegal: str) -> None:
+    result = await xiangqi_service(
+        [illegal, "h2e2"],
+        ["resign"],
+    ).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.WHITE_WIN
+    assert result.reason is TerminationReason.RESIGNATION
+    assert result.plies == 1
+    invalid = [event for event in result.events if event.kind == "invalid_response"]
+    assert len(invalid) == 1
+    assert invalid[0].content == illegal
+    assert result.events[-1].content == "completed:resignation"
+
+
+@pytest.mark.anyio
+async def test_xiangqi_second_consecutive_illegal_response_forfeits() -> None:
+    result = await xiangqi_service(
+        ["e0e2", "still-not-legal"],
+        [],
+    ).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.ILLEGAL_MOVES
+    assert result.plies == 0
+
+
+@pytest.mark.anyio
+async def test_xiangqi_elephant_cannot_cross_river() -> None:
+    result = await xiangqi_service(
+        ["c0e2", "e2c4", "c4e6", "c4e2"],
+        ["b9c7", "c7b9", "resign"],
+    ).run()
+
+    assert result.outcome is Outcome.WHITE_WIN
+    assert result.reason is TerminationReason.RESIGNATION
+    assert result.plies == 5
+    invalid = [event for event in result.events if event.kind == "invalid_response"]
+    assert [event.content for event in invalid] == ["c4e6"]
+
+
+@pytest.mark.anyio
+async def test_xiangqi_generals_cannot_face_each_other() -> None:
+    result = await xiangqi_service(
+        ["e3e4", "e4e5", "e5d5", "e5e6"],
+        ["e6e5", "b9c7", "resign"],
+    ).run()
+
+    assert result.outcome is Outcome.WHITE_WIN
+    assert result.reason is TerminationReason.RESIGNATION
+    assert result.plies == 5
+    invalid = [event for event in result.events if event.kind == "invalid_response"]
+    assert [event.content for event in invalid] == ["e5d5"]
+    # Red's pawn crossed the river and moved sideways on its retry path.
+    assert any(
+        event.kind == "move" and event.move_uci == "e5e6" for event in result.events
+    )
+
+
+@pytest.mark.anyio
+async def test_xiangqi_move_limit_produces_a_draw() -> None:
+    result = await xiangqi_service(["h2e2"], [], max_plies=1).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.DRAW
+    assert result.reason is TerminationReason.MOVE_LIMIT
+    assert result.plies == 1
+    move_event = next(event for event in result.events if event.kind == "move")
+    assert move_event.move_uci == "h2e2"
+    assert move_event.san is None
+    assert move_event.fen == (
+        "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C2C4/9/RNBAKABNR b - - 1 1"
+    )
+
+
+@pytest.mark.anyio
+async def test_xiangqi_empty_response_and_infrastructure_failure_keep_protocol() -> None:
+    refused = await xiangqi_service([""], []).run()
+    assert refused.outcome is Outcome.BLACK_WIN
+    assert refused.reason is TerminationReason.REFUSAL
+
+    class BrokenPlayer:
+        async def respond(self, messages: Sequence[Message]) -> str:
+            raise InfrastructureError("provider unavailable")
+
+    invalid = await MatchService(
+        white=BrokenPlayer(),
+        black=ScriptedPlayer([]),
+        game_kind="xiangqi",
+    ).run()
+    assert invalid.status is MatchStatus.INVALID
+    assert invalid.outcome is None
+    assert invalid.reason is TerminationReason.INFRASTRUCTURE

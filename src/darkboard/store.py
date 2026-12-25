@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from darkboard.storage.database import Database
@@ -19,10 +20,13 @@ class Store:
         self.players = PlayerStore(self._database)
         self.matches = MatchStore(self._database, transcripts)
         self.ratings = RatingStore(self._database)
-        with self._database.transaction() as connection:
+
+        def migrate(connection: sqlite3.Connection) -> None:
             self.players.migrate(connection)
             self.matches.migrate(connection)
             self.ratings.migrate(connection)
+
+        self._database.migrate(migrate)
 
     def close(self) -> None:
         self._database.close()

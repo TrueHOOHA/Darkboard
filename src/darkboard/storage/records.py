@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Self
 
 from darkboard.domain import GameKind, MatchPurpose
-from darkboard.match import PROTOCOL_VERSION
+from darkboard.game_rules import protocol_version_for
 
 
 @dataclass(frozen=True)
@@ -178,7 +178,7 @@ def build_match_metadata(
 ) -> dict[str, Any]:
     return {
         "kind": "metadata",
-        "protocol_version": PROTOCOL_VERSION,
+        "protocol_version": protocol_version_for(match.game_kind),
         "game_kind": match.game_kind.value,
         "match_id": match.id,
         "pair_id": match.pair_id,

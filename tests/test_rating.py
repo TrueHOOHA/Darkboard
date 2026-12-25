@@ -31,6 +31,7 @@ def game(
     rating_version_id: str | None = None,
     purpose: str = "free",
     created_at: str = "",
+    game_kind: str = "chess",
 ) -> RatingGame:
     return RatingGame(
         game_id=game_id,
@@ -43,6 +44,7 @@ def game(
         rating_version_id=rating_version_id,
         purpose=purpose,
         created_at=created_at,
+        game_kind=game_kind,
     )
 
 
@@ -536,8 +538,7 @@ def test_duplicates_are_scoped_to_rating_namespace_purpose_and_created_order():
 
 
 def test_elo_estimators_reject_mixed_game_kinds_even_when_invalid():
-    foreign_reference = game("g2", "p2", "a", "b", 0.5, invalid=True)
-    foreign_reference.game_kind = "go"  # type: ignore[assignment]
+    foreign_reference = game("g2", "p2", "a", "b", 0.5, invalid=True, game_kind="xiangqi")
     with pytest.raises(ValueError):
         estimate_reference_ratings(
             [game("g1", "p1", "a", "b", 1.0), foreign_reference],
@@ -545,8 +546,7 @@ def test_elo_estimators_reject_mixed_game_kinds_even_when_invalid():
             seed=2,
         )
 
-    foreign_candidate = game("c2", "cp2", "cand", "opp", 0.5, invalid=True)
-    foreign_candidate.game_kind = "go"  # type: ignore[assignment]
+    foreign_candidate = game("c2", "cp2", "cand", "opp", 0.5, invalid=True, game_kind="xiangqi")
     with pytest.raises(ValueError):
         estimate_candidate_rating(
             "cand",

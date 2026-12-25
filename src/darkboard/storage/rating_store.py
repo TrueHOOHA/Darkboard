@@ -27,17 +27,24 @@ class RatingStore:
 
     def migrate(self, connection: sqlite3.Connection) -> None:
         connection.execute(
-            f"""
+            """
             CREATE TABLE IF NOT EXISTS rating_versions (
                 id TEXT PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
                 status TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 finalized_at TEXT,
-                game_kind TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'
+                game_kind TEXT NOT NULL DEFAULT 'chess',
+                UNIQUE (game_kind, name)
             )
             """
         )
+        ensure_columns(
+            connection,
+            "rating_versions",
+            (("game_kind", f"TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'"),),
+        )
+        self._migrate_version_name_namespace(connection)
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS rating_version_members (
@@ -91,11 +98,55 @@ class RatingStore:
             )
             """
         )
-        ensure_columns(
-            connection,
-            "rating_versions",
-            (("game_kind", f"TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'"),),
-        )
+
+    @staticmethod
+    def _migrate_version_name_namespace(connection: sqlite3.Connection) -> None:
+        unique_columns: list[list[str]] = []
+        for row in connection.execute("PRAGMA index_list(rating_versions)").fetchall():
+            if not row["unique"]:
+                continue
+            columns = [
+                info["name"]
+                for info in connection.execute(
+                    f"PRAGMA index_info('{row['name']}')"
+                ).fetchall()
+            ]
+            unique_columns.append(columns)
+        if ["name"] in unique_columns:
+            connection.execute(
+                """
+                CREATE TABLE rating_versions_migrated (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    finalized_at TEXT,
+                    game_kind TEXT NOT NULL DEFAULT 'chess',
+                    UNIQUE (game_kind, name)
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO rating_versions_migrated (
+                    id, name, status, created_at, finalized_at, game_kind
+                )
+                SELECT id, name, status, created_at, finalized_at, game_kind
+                FROM rating_versions
+                """
+            )
+            connection.execute("DROP TABLE rating_versions")
+            connection.execute(
+                "ALTER TABLE rating_versions_migrated RENAME TO rating_versions"
+            )
+            unique_columns = [["game_kind", "name"]]
+        if ["game_kind", "name"] not in unique_columns:
+            connection.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_rating_versions_kind_name
+                ON rating_versions (game_kind, name)
+                """
+            )
 
     def create_version(
         self,
