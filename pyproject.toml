@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "darkboard"
 version = "0.1.0"
-description = "Darkboard (暗对弈): outcome-only AI evaluation through text-only blind chess"
+description = "Darkboard (暗弈): outcome-only AI evaluation through text-only blind chess"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

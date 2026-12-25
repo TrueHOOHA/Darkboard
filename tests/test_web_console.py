@@ -139,7 +139,7 @@ def calibrate_two_anchors(page: Page, live_server: str) -> None:
 def test_console_opens_with_leaderboard_and_match_navigation(page: Page, live_server: str) -> None:
     page.goto(live_server)
 
-    expect(page).to_have_title("Darkboard · 暗对弈")
+    expect(page).to_have_title("Darkboard · 暗弈")
     expect(page.get_by_role("heading", name="AI 盲棋综合评分")).to_be_visible()
     expect(page.get_by_role("link", name="排行榜")).to_be_visible()
     expect(page.get_by_role("link", name="对局")).to_be_visible()
