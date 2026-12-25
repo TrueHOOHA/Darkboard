@@ -1,5 +1,5 @@
 # Harness-provided skills are local environment, not project source.
-.agents/
+.agents
 
 # Python
 .venv/
