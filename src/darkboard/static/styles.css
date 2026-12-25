@@ -81,6 +81,27 @@ h1 { margin: 0; font-family: Georgia, "Noto Serif SC", serif; font-size: clamp(3
 .dialog-description { margin: -8px 0 24px; color: var(--dh-muted); font-size: 13px; line-height: 1.7; }
 .primary-button:disabled { cursor: not-allowed; opacity: 0.45; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.header-actions button { white-space: nowrap; }
+.secondary-button:disabled { cursor: not-allowed; opacity: 0.4; }
+.version-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 16px; }
+.version-toolbar label { display: flex; align-items: center; gap: 10px; color: var(--dh-faint); font-size: 11px; }
+.version-toolbar select { padding: 8px 12px; border: 1px solid var(--dh-edge); border-radius: 8px; background: var(--dh-raised); color: var(--dh-fg); }
+.rating-name { color: var(--dh-fg); }
+.rating-value { color: var(--dh-accent); font-family: ui-monospace, monospace; font-size: 18px; font-weight: 600; }
+.ci-label { color: var(--dh-faint); font-size: 10px; }
+.ci-value { font-family: ui-monospace, monospace; font-size: 12px; }
+.calibrating-panel { padding: 36px; border: 1px solid var(--dh-edge); border-radius: 14px; background: var(--dh-raised); }
+.calibrating-panel h2 { margin: 18px 0 8px; font-family: Georgia, serif; font-weight: 500; }
+.calibrating-panel p { margin: 0; color: var(--dh-muted); }
+.standalone-field { display: grid; gap: 8px; margin-top: 16px; color: var(--dh-muted); font-size: 12px; }
+.standalone-field input, .standalone-field select { width: 100%; padding: 10px 12px; border: 1px solid var(--dh-edge); border-radius: 8px; background: var(--dh-well); color: var(--dh-fg); }
+.pool-selector { display: grid; gap: 8px; margin: 20px 0 0; padding: 0; border: 0; }
+.pool-selector legend { margin-bottom: 8px; color: var(--dh-muted); font-size: 12px; }
+.pool-selector label { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 12px; border: 1px solid var(--dh-edge); border-radius: 8px; cursor: pointer; }
+.pool-selector label:has(input:checked) { border-color: var(--dh-accent); background: color-mix(in srgb, var(--dh-accent) 7%, transparent); }
+.pool-selector input { accent-color: var(--dh-accent); }
+.pool-selector small { color: var(--dh-faint); }
 .match-actions { display: flex; align-items: center; gap: 12px; }
 .download-button { display: inline-flex; align-items: center; text-decoration: none; }
 .versus { margin: 0 8px; color: var(--dh-faint); font-family: ui-monospace, monospace; font-size: 11px; }

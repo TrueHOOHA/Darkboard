@@ -13,6 +13,20 @@ def configure_mock(page: Page, live_server: str, name: str, script: str) -> None
     expect(dialog).not_to_be_visible()
 
 
+def calibrate_two_anchors(page: Page, live_server: str) -> None:
+    configure_mock(page, live_server, "Anchor A", "resign")
+    configure_mock(page, live_server, "Anchor B", "e2e4")
+    page.goto(live_server)
+    page.get_by_role("button", name="校准参考池").click()
+    dialog = page.get_by_role("dialog", name="校准 Reference Pool")
+    dialog.get_by_label("版本名称").fill("v1")
+    dialog.get_by_label("Anchor A", exact=True).check()
+    dialog.get_by_label("Anchor B", exact=True).check()
+    with page.expect_navigation(wait_until="load"):
+        dialog.get_by_role("button", name="开始校准").click()
+    expect(page.locator("#rating-table tbody tr")).to_have_count(2, timeout=15000)
+
+
 @pytest.mark.browser
 def test_console_opens_with_leaderboard_and_match_navigation(
     page: Page, live_server: str
@@ -39,8 +53,8 @@ def test_user_can_configure_a_mock_ai_from_html(page: Page, live_server: str) ->
 
     expect(dialog).not_to_be_visible()
     expect(page.get_by_role("heading", name="已配置 AI")).to_be_visible()
-    expect(page.get_by_text("Mock White", exact=True)).to_be_visible()
-    expect(page.get_by_text("scripted-v1", exact=True)).to_be_visible()
+    expect(page.locator(".player-card").get_by_text("Mock White", exact=True)).to_be_visible()
+    expect(page.locator(".player-card").get_by_text("scripted-v1", exact=True)).to_be_visible()
 
 
 @pytest.mark.browser
@@ -116,3 +130,63 @@ def test_running_match_updates_over_sse(page: Page, live_server: str) -> None:
     expect(page.locator(".board-square")).to_have_count(64)
     expect(page.locator("#match-status")).to_have_text("已完成", timeout=10000)
     expect(page.locator("#dialogue-view")).to_contain_text("resign", timeout=10000)
+
+
+@pytest.mark.browser
+def test_user_can_calibrate_a_reference_pool_from_html(
+    page: Page, live_server: str
+) -> None:
+    configure_mock(page, live_server, "Anchor A", "resign")
+    configure_mock(page, live_server, "Anchor B", "e2e4")
+
+    page.goto(live_server)
+    page.get_by_role("button", name="校准参考池").click()
+    dialog = page.get_by_role("dialog", name="校准 Reference Pool")
+    dialog.get_by_label("版本名称").fill("v1")
+    dialog.get_by_label("Anchor A", exact=True).check()
+    dialog.get_by_label("Anchor B", exact=True).check()
+    with page.expect_navigation(wait_until="load"):
+        dialog.get_by_role("button", name="开始校准").click()
+
+    expect(page.locator("#rating-table tbody tr")).to_have_count(2, timeout=15000)
+    row_a = page.locator("#rating-table tbody tr").filter(has_text="Anchor A")
+    row_b = page.locator("#rating-table tbody tr").filter(has_text="Anchor B")
+    rating_a = float(row_a.locator("[data-rating]").get_attribute("data-rating"))
+    rating_b = float(row_b.locator("[data-rating]").get_attribute("data-rating"))
+    assert rating_b > rating_a
+    assert (rating_a + rating_b) / 2 == pytest.approx(1500.0, abs=0.01)
+    expect(row_a.locator("[data-effective-games]")).to_have_text("2")
+    expect(row_b.locator("[data-effective-games]")).to_have_text("2")
+    expect(page.get_by_text("95% CI", exact=True)).to_have_count(2)
+
+
+@pytest.mark.browser
+def test_candidate_rating_is_cumulative_and_duplicates_count_once(
+    page: Page, live_server: str
+) -> None:
+    calibrate_two_anchors(page, live_server)
+    reference_ratings = page.locator("[data-rating]").evaluate_all(
+        "elements => elements.map(element => Number(element.dataset.rating)).sort()"
+    )
+    configure_mock(page, live_server, "Candidate C", "resign")
+
+    for expected_duplicates in (0, 4):
+        page.get_by_role("button", name="评测候选 AI").click()
+        dialog = page.get_by_role("dialog", name="评测候选 AI")
+        dialog.get_by_label("候选 AI").select_option(label="Candidate C")
+        with page.expect_navigation(wait_until="load"):
+            dialog.get_by_role("button", name="开始评测").click()
+        candidate_row = page.locator("#rating-table tbody tr").filter(has_text="Candidate C")
+        expect(candidate_row).to_have_count(1, timeout=15000)
+        expect(candidate_row.locator("[data-effective-games]")).to_have_text("4", timeout=15000)
+        expect(candidate_row.locator("[data-duplicate-games]")).to_have_text(
+            str(expected_duplicates), timeout=15000
+        )
+
+    updated_references = page.locator("#rating-table tbody tr").filter(
+        has_text="Anchor "
+    ).locator("[data-rating]").evaluate_all(
+        "elements => elements.map(element => Number(element.dataset.rating)).sort()"
+    )
+    assert len(updated_references) == 2
+    assert updated_references == pytest.approx(reference_ratings, abs=0.000001)

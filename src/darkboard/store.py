@@ -2,12 +2,14 @@ import json
 import sqlite3
 import threading
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from darkboard.match import MatchEvent, MatchResult, MatchStatus
+from darkboard.rating import RatingEstimate
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,40 @@ class MatchRecord:
     finished_at: str | None
     fingerprint: str | None
     duplicate_of: str | None
+    rating_version_id: str | None
+    purpose: str
+    batch_id: str | None
+
+
+@dataclass(frozen=True)
+class RatingVersionRecord:
+    id: str
+    name: str
+    status: str
+    created_at: str
+    finalized_at: str | None
+
+
+@dataclass(frozen=True)
+class EvaluationBatchRecord:
+    id: str
+    rating_version_id: str
+    candidate_id: str
+    status: str
+    created_at: str
+    completed_at: str | None
+
+
+@dataclass(frozen=True)
+class LeaderboardEntry:
+    player_id: str
+    name: str
+    kind: str
+    rating: float | None
+    ci_low: float | None
+    ci_high: float | None
+    effective_games: int
+    duplicate_games: int
 
 
 class Store:
@@ -81,6 +117,9 @@ class Store:
                     finished_at TEXT,
                     fingerprint TEXT,
                     duplicate_of TEXT,
+                    rating_version_id TEXT,
+                    purpose TEXT NOT NULL DEFAULT 'free',
+                    batch_id TEXT,
                     FOREIGN KEY (white_id) REFERENCES players(id),
                     FOREIGN KEY (black_id) REFERENCES players(id)
                 )
@@ -103,6 +142,80 @@ class Store:
                 )
                 """
             )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS rating_versions (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    finalized_at TEXT
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS rating_version_members (
+                    rating_version_id TEXT NOT NULL,
+                    player_id TEXT NOT NULL,
+                    PRIMARY KEY (rating_version_id, player_id),
+                    FOREIGN KEY (rating_version_id) REFERENCES rating_versions(id),
+                    FOREIGN KEY (player_id) REFERENCES players(id)
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS reference_ratings (
+                    rating_version_id TEXT NOT NULL,
+                    player_id TEXT NOT NULL,
+                    rating REAL,
+                    ci_low REAL,
+                    ci_high REAL,
+                    effective_games INTEGER NOT NULL,
+                    duplicate_games INTEGER NOT NULL,
+                    PRIMARY KEY (rating_version_id, player_id)
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS evaluation_batches (
+                    id TEXT PRIMARY KEY,
+                    rating_version_id TEXT NOT NULL,
+                    candidate_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    completed_at TEXT,
+                    FOREIGN KEY (rating_version_id) REFERENCES rating_versions(id),
+                    FOREIGN KEY (candidate_id) REFERENCES players(id)
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS candidate_ratings (
+                    rating_version_id TEXT NOT NULL,
+                    player_id TEXT NOT NULL,
+                    rating REAL,
+                    ci_low REAL,
+                    ci_high REAL,
+                    effective_games INTEGER NOT NULL,
+                    duplicate_games INTEGER NOT NULL,
+                    PRIMARY KEY (rating_version_id, player_id)
+                )
+                """
+            )
+            match_columns = {
+                row["name"] for row in self._connection.execute("PRAGMA table_info(matches)")
+            }
+            for name, definition in (
+                ("rating_version_id", "TEXT"),
+                ("purpose", "TEXT NOT NULL DEFAULT 'free'"),
+                ("batch_id", "TEXT"),
+            ):
+                if name not in match_columns:
+                    self._connection.execute(f"ALTER TABLE matches ADD COLUMN {name} {definition}")
 
     def close(self) -> None:
         self._connection.close()
@@ -164,16 +277,36 @@ class Store:
             ).fetchall()
         return [PlayerRecord(**dict(row)) for row in rows]
 
-    def create_match(self, *, pair_id: str, white_id: str, black_id: str) -> MatchRecord:
+    def create_match(
+        self,
+        *,
+        pair_id: str,
+        white_id: str,
+        black_id: str,
+        rating_version_id: str | None = None,
+        purpose: str = "free",
+        batch_id: str | None = None,
+    ) -> MatchRecord:
         match_id = uuid.uuid4().hex
         now = datetime.now(UTC).isoformat()
         with self._lock, self._connection:
             self._connection.execute(
                 """
-                INSERT INTO matches (id, pair_id, white_id, black_id, status, created_at)
-                VALUES (?, ?, ?, ?, 'running', ?)
+                INSERT INTO matches (
+                    id, pair_id, white_id, black_id, status, created_at,
+                    rating_version_id, purpose, batch_id
+                ) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)
                 """,
-                (match_id, pair_id, white_id, black_id, now),
+                (
+                    match_id,
+                    pair_id,
+                    white_id,
+                    black_id,
+                    now,
+                    rating_version_id,
+                    purpose,
+                    batch_id,
+                ),
             )
         match = self.get_match(match_id)
         if match is None:
@@ -326,6 +459,246 @@ class Store:
                 """,
                 (datetime.now(UTC).isoformat(),),
             )
+
+    def create_rating_version(
+        self, *, name: str, player_ids: Sequence[str]
+    ) -> RatingVersionRecord:
+        version = RatingVersionRecord(
+            id=uuid.uuid4().hex,
+            name=name,
+            status="calibrating",
+            created_at=datetime.now(UTC).isoformat(),
+            finalized_at=None,
+        )
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO rating_versions (id, name, status, created_at) VALUES (?, ?, ?, ?)",
+                (version.id, version.name, version.status, version.created_at),
+            )
+            self._connection.executemany(
+                "INSERT INTO rating_version_members (rating_version_id, player_id) VALUES (?, ?)",
+                [(version.id, player_id) for player_id in player_ids],
+            )
+        return version
+
+    def get_rating_version(self, version_id: str) -> RatingVersionRecord | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM rating_versions WHERE id = ?", (version_id,)
+            ).fetchone()
+        return RatingVersionRecord(**dict(row)) if row is not None else None
+
+    def list_rating_versions(self) -> list[RatingVersionRecord]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM rating_versions ORDER BY created_at DESC, id DESC"
+            ).fetchall()
+        return [RatingVersionRecord(**dict(row)) for row in rows]
+
+    def reference_members(self, version_id: str) -> list[PlayerRecord]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT p.* FROM rating_version_members m
+                JOIN players p ON p.id = m.player_id
+                WHERE m.rating_version_id = ? ORDER BY p.created_at, p.id
+                """,
+                (version_id,),
+            ).fetchall()
+        return [PlayerRecord(**dict(row)) for row in rows]
+
+    def create_evaluation_batch(
+        self, *, rating_version_id: str, candidate_id: str
+    ) -> EvaluationBatchRecord:
+        batch = EvaluationBatchRecord(
+            id=uuid.uuid4().hex,
+            rating_version_id=rating_version_id,
+            candidate_id=candidate_id,
+            status="running",
+            created_at=datetime.now(UTC).isoformat(),
+            completed_at=None,
+        )
+        with self._lock, self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO evaluation_batches (
+                    id, rating_version_id, candidate_id, status, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    batch.id,
+                    batch.rating_version_id,
+                    batch.candidate_id,
+                    batch.status,
+                    batch.created_at,
+                ),
+            )
+        return batch
+
+    def get_evaluation_batch(self, batch_id: str) -> EvaluationBatchRecord | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM evaluation_batches WHERE id = ?", (batch_id,)
+            ).fetchone()
+        return EvaluationBatchRecord(**dict(row)) if row is not None else None
+
+    def matches_for_version(self, version_id: str, purpose: str) -> list[MatchRecord]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT m.*, w.name AS white_name, b.name AS black_name
+                FROM matches m
+                JOIN players w ON w.id = m.white_id
+                JOIN players b ON b.id = m.black_id
+                WHERE m.rating_version_id = ? AND m.purpose = ?
+                ORDER BY m.created_at, m.id
+                """,
+                (version_id, purpose),
+            ).fetchall()
+        return [self._match_from_row(row) for row in rows]
+
+    def matches_for_batch(self, batch_id: str) -> list[MatchRecord]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT m.*, w.name AS white_name, b.name AS black_name
+                FROM matches m
+                JOIN players w ON w.id = m.white_id
+                JOIN players b ON b.id = m.black_id
+                WHERE m.batch_id = ? ORDER BY m.created_at, m.id
+                """,
+                (batch_id,),
+            ).fetchall()
+        return [self._match_from_row(row) for row in rows]
+
+    def matches_for_candidate(self, version_id: str, candidate_id: str) -> list[MatchRecord]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT m.*, w.name AS white_name, b.name AS black_name
+                FROM matches m
+                JOIN players w ON w.id = m.white_id
+                JOIN players b ON b.id = m.black_id
+                WHERE m.rating_version_id = ? AND m.purpose = 'candidate'
+                  AND (m.white_id = ? OR m.black_id = ?)
+                ORDER BY m.created_at, m.id
+                """,
+                (version_id, candidate_id, candidate_id),
+            ).fetchall()
+        return [self._match_from_row(row) for row in rows]
+
+    def save_reference_ratings(
+        self, version_id: str, estimates: Mapping[str, RatingEstimate]
+    ) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock, self._connection:
+            self._connection.executemany(
+                """
+                INSERT INTO reference_ratings (
+                    rating_version_id, player_id, rating, ci_low, ci_high,
+                    effective_games, duplicate_games
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (rating_version_id, player_id) DO UPDATE SET
+                    rating = excluded.rating, ci_low = excluded.ci_low, ci_high = excluded.ci_high,
+                    effective_games = excluded.effective_games,
+                    duplicate_games = excluded.duplicate_games
+                """,
+                [
+                    (
+                        version_id,
+                        player_id,
+                        estimate.rating,
+                        estimate.ci_low,
+                        estimate.ci_high,
+                        estimate.effective_games,
+                        estimate.duplicate_games,
+                    )
+                    for player_id, estimate in estimates.items()
+                ],
+            )
+            self._connection.execute(
+                "UPDATE rating_versions SET status = 'ready', finalized_at = ? WHERE id = ?",
+                (now, version_id),
+            )
+
+    def save_candidate_rating(self, batch_id: str, estimate: RatingEstimate) -> None:
+        batch = self.get_evaluation_batch(batch_id)
+        if batch is None:
+            raise RuntimeError("evaluation batch disappeared")
+        with self._lock, self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO candidate_ratings (
+                    rating_version_id, player_id, rating, ci_low, ci_high,
+                    effective_games, duplicate_games
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (rating_version_id, player_id) DO UPDATE SET
+                    rating = excluded.rating, ci_low = excluded.ci_low, ci_high = excluded.ci_high,
+                    effective_games = excluded.effective_games,
+                    duplicate_games = excluded.duplicate_games
+                """,
+                (
+                    batch.rating_version_id,
+                    estimate.player_id,
+                    estimate.rating,
+                    estimate.ci_low,
+                    estimate.ci_high,
+                    estimate.effective_games,
+                    estimate.duplicate_games,
+                ),
+            )
+            self._connection.execute(
+                "UPDATE evaluation_batches SET status = 'completed', completed_at = ? WHERE id = ?",
+                (datetime.now(UTC).isoformat(), batch_id),
+            )
+
+    def reference_rating_map(self, version_id: str) -> dict[str, float]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT player_id, rating FROM reference_ratings
+                WHERE rating_version_id = ? AND rating IS NOT NULL
+                """,
+                (version_id,),
+            ).fetchall()
+        return {row["player_id"]: float(row["rating"]) for row in rows}
+
+    def leaderboard(self, version_id: str) -> list[LeaderboardEntry]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT r.player_id, p.name, 'reference' AS kind, r.rating,
+                       r.ci_low, r.ci_high, r.effective_games, r.duplicate_games
+                FROM reference_ratings r JOIN players p ON p.id = r.player_id
+                WHERE r.rating_version_id = ?
+                UNION ALL
+                SELECT c.player_id, p.name, 'candidate' AS kind, c.rating,
+                       c.ci_low, c.ci_high, c.effective_games, c.duplicate_games
+                FROM candidate_ratings c JOIN players p ON p.id = c.player_id
+                WHERE c.rating_version_id = ?
+                """,
+                (version_id, version_id),
+            ).fetchall()
+        entries = [LeaderboardEntry(**dict(row)) for row in rows]
+        return sorted(
+            entries,
+            key=lambda entry: (
+                entry.rating is None,
+                -entry.rating if entry.rating is not None else 0,
+                entry.name,
+                entry.player_id,
+            ),
+        )
+
+    def has_pending_rating_work(self) -> bool:
+        with self._lock:
+            calibrating = self._connection.execute(
+                "SELECT 1 FROM rating_versions WHERE status = 'calibrating' LIMIT 1"
+            ).fetchone()
+            running = self._connection.execute(
+                "SELECT 1 FROM evaluation_batches WHERE status = 'running' LIMIT 1"
+            ).fetchone()
+        return calibrating is not None or running is not None
 
 
 def public_player(player: PlayerRecord) -> dict[str, Any]:

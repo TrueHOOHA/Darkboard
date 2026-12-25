@@ -36,6 +36,17 @@ class MatchRequest(BaseModel):
     black_id: str
 
 
+class CalibrationRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    player_ids: list[str] = Field(min_length=2)
+
+
+class EvaluationRequest(BaseModel):
+    rating_version_id: str
+    candidate_id: str
+    pairs_per_reference: int = Field(default=1, ge=1, le=1000)
+
+
 def create_app(*, data_dir: str | Path = "var") -> FastAPI:
     store = Store(Path(data_dir))
     store.invalidate_interrupted_matches()
@@ -60,10 +71,40 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def leaderboard(request: Request) -> HTMLResponse:
+        players = store.list_players()
+        versions = store.list_rating_versions()
+        requested_version = request.query_params.get("version")
+        selected = store.get_rating_version(requested_version) if requested_version else None
+        if selected is None and versions:
+            selected = versions[0]
+        entries = store.leaderboard(selected.id) if selected is not None else []
+        reference_ids = (
+            {player.id for player in store.reference_members(selected.id)}
+            if selected is not None
+            else set()
+        )
+        effective_games = 0
+        if selected is not None:
+            rated_matches = store.matches_for_version(
+                selected.id, "calibration"
+            ) + store.matches_for_version(selected.id, "candidate")
+            effective_games = sum(
+                match.status == "completed" and match.duplicate_of is None
+                for match in rated_matches
+            )
         return TEMPLATES.TemplateResponse(
             request=request,
             name="index.html",
-            context={"active": "leaderboard", "players": store.list_players()},
+            context={
+                "active": "leaderboard",
+                "players": players,
+                "versions": versions,
+                "selected_version": selected,
+                "entries": entries,
+                "effective_games": effective_games,
+                "rating_pending": store.has_pending_rating_work(),
+                "candidates": [player for player in players if player.id not in reference_ids],
+            },
         )
 
     @app.get("/matches", response_class=HTMLResponse)
@@ -143,6 +184,34 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                 )
         records = runner.start_pair(white_id=white.id, black_id=black.id)
         return {"matches": [public_match(record) for record in records]}
+
+    @app.post("/api/rating-versions", status_code=202)
+    async def calibrate_pool(payload: CalibrationRequest) -> dict[str, object]:
+        name = payload.name.strip()
+        player_ids = list(dict.fromkeys(payload.player_ids))
+        if not name or len(player_ids) < 2:
+            raise HTTPException(status_code=422, detail="参考池至少需要两名不同 AI。")
+        if any(store.get_player(player_id) is None for player_id in player_ids):
+            raise HTTPException(status_code=404, detail="参考池包含不存在的 AI Player。")
+        try:
+            version = runner.start_calibration(name=name, player_ids=player_ids)
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="该评分版本名称已存在。") from None
+        return {"version": asdict(version)}
+
+    @app.post("/api/evaluations", status_code=202)
+    async def evaluate_candidate(payload: EvaluationRequest) -> dict[str, object]:
+        version = store.get_rating_version(payload.rating_version_id)
+        if version is None or version.status != "ready":
+            raise HTTPException(status_code=409, detail="请先完成参考池校准。")
+        if store.get_player(payload.candidate_id) is None:
+            raise HTTPException(status_code=404, detail="候选 AI Player 不存在。")
+        batch = runner.start_evaluation(
+            rating_version_id=payload.rating_version_id,
+            candidate_id=payload.candidate_id,
+            pairs_per_reference=payload.pairs_per_reference,
+        )
+        return {"batch": asdict(batch)}
 
     @app.get("/api/matches/{match_id}")
     async def read_match(match_id: str) -> dict[str, object]:
