@@ -142,6 +142,7 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 ```bash
 .venv/Scripts/python -m pytest
 .venv/Scripts/python -m ruff check .
+.venv/Scripts/python -m ruff format --check .
 .venv/Scripts/python -m mypy
 ```
 
