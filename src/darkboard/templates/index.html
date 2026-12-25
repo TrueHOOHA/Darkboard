@@ -8,7 +8,7 @@
   </div>
   <div class="header-actions">
     <button class="secondary-button" id="configure-player" type="button">配置 AI</button>
-    <button class="secondary-button" id="new-evaluation" type="button" {% if not selected_version or selected_version.status != 'ready' or not candidates %}disabled{% endif %}>评测候选 AI</button>
+    <button class="secondary-button" id="new-evaluation" type="button" {% if not selected_version or selected_version.status != 'ready' or not candidates or not has_reference_ratings %}disabled{% endif %}>评测候选 AI</button>
     <button class="primary-button" id="calibrate-pool" type="button" {% if players|length < 2 %}disabled{% endif %}>校准参考池</button>
   </div>
 </header>
@@ -48,7 +48,13 @@
 </div>
 {% if players %}
 <section class="panel" aria-labelledby="players-heading"><div class="panel-heading"><div><p class="eyebrow">FIXED CONFIGURATIONS</p><h2 id="players-heading">已配置 AI</h2></div></div><div class="player-grid">
-  {% for player in players %}<article class="player-card"><div><h3>{{ player.name }}</h3><p>{{ player.model }}</p></div><span class="badge">{{ "模拟玩家" if player.provider == "mock" else "OpenAI 兼容" }}</span></article>{% endfor %}
+  {% for player in players %}<article class="player-card" data-player-id="{{ player.id }}"><div><h3>{{ player.name }}</h3><p>{{ player.model }}</p></div><div class="player-card-actions">
+    <span class="badge">{{ "模拟玩家" if player.provider == "mock" else "OpenAI 兼容" }}</span>
+    {% if player.provider == "openai_compatible" %}
+    <span class="key-status" data-key-status>{{ '密钥已配置' if player.id in configured_key_ids else '密钥未配置' }}</span>
+    <button class="secondary-button compact-button" type="button" data-open-key-dialog data-player-id="{{ player.id }}" data-player-name="{{ player.name }}">{{ '更新密钥' if player.id in configured_key_ids else '补交密钥' }}</button>
+    {% endif %}
+  </div></article>{% endfor %}
 </div></section>
 {% endif %}
 {% endblock %}
@@ -67,6 +73,15 @@
       <label>最大输出 Tokens<input name="max_tokens" type="number" value="256" min="1" max="4096"></label>
     </div>
     <p class="form-error" role="alert" hidden></p><footer class="dialog-actions"><button class="secondary-button" type="button" data-close-dialog>取消</button><button class="primary-button" type="submit">保存配置</button></footer>
+  </form>
+</dialog>
+<dialog id="api-key-dialog" class="dialog small-dialog" aria-label="API 密钥">
+  <form id="api-key-form">
+    <header class="dialog-header"><div><p class="eyebrow">IN-MEMORY CREDENTIAL</p><h2 data-key-dialog-title>补交 API 密钥</h2></div><button class="icon-button" type="button" data-close-key-dialog aria-label="关闭">×</button></header>
+    <p class="dialog-description">为 <strong data-key-player-name></strong> 补交或更新 API 密钥。密钥只保存在当前服务进程内存，不写入数据库，也不会返回页面或文字记录。</p>
+    <input type="hidden" name="player_id">
+    <label class="standalone-field">API 密钥<input name="api_key" type="password" required autocomplete="off"></label>
+    <p class="form-error" role="alert" hidden></p><footer class="dialog-actions"><button class="secondary-button" type="button" data-close-key-dialog>取消</button><button class="primary-button" type="submit">保存密钥</button></footer>
   </form>
 </dialog>
 <dialog id="calibration-dialog" class="dialog small-dialog" aria-label="校准 Reference Pool">

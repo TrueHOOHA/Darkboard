@@ -52,6 +52,9 @@ h1 { margin: 0; font-family: Georgia, "Noto Serif SC", serif; font-size: clamp(3
 .player-card { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px; border: 1px solid var(--dh-edge); border-radius: 10px; background: var(--dh-well); }
 .player-card h3 { margin: 0 0 6px; font-size: 15px; }
 .player-card p { margin: 0; color: var(--dh-muted); font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.player-card-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: none; }
+.key-status { color: var(--dh-faint); font-size: 11px; }
+.compact-button { min-height: 30px; padding: 0 10px; font-size: 11px; }
 .badge { flex: none; padding: 3px 8px; border: 1px solid var(--dh-edge); border-radius: 999px; color: var(--dh-muted); font-size: 11px; }
 .dialog { width: min(680px, calc(100% - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--dh-edge); border-radius: 16px; background: var(--dh-raised); color: var(--dh-fg); box-shadow: 0 24px 80px rgb(0 0 0 / 0.5); }
 .dialog::backdrop { background: rgb(0 0 0 / 0.72); backdrop-filter: blur(4px); }
@@ -117,6 +120,9 @@ h1 { margin: 0; font-family: Georgia, "Noto Serif SC", serif; font-size: clamp(3
 .board-square.dark { background: #625f58; }
 .white-piece { color: #fffaf0; text-shadow: 0 1px 2px #111, 0 0 1px #111; }
 .black-piece { color: #191919; text-shadow: 0 1px 0 rgb(255 255 255 / 0.2); }
+.turn-indicator { padding: 4px 12px; border: 1px solid var(--dh-edge); border-radius: 999px; color: var(--dh-fg); font-size: 12px; }
+.turn-indicator[data-turn="ended"] { color: var(--dh-muted); }
+.board-status-row { display: flex; justify-content: center; margin-top: 12px; }
 .replay-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 18px; }
 .replay-controls button { min-height: 34px; padding: 0 12px; font-size: 12px; }
 .replay-controls button:disabled { cursor: default; opacity: 0.35; }

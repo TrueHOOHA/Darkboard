@@ -2,6 +2,7 @@ const detail = document.querySelector("#match-detail");
 if (detail) {
   const matchId = detail.dataset.matchId;
   const boardElement = document.querySelector("#chessboard");
+  const turnIndicator = document.querySelector("#turn-indicator");
   const moveList = document.querySelector("#move-list");
   const dialogueView = document.querySelector("#dialogue-view");
   const positionInput = document.querySelector("#replay-position");
@@ -9,6 +10,7 @@ if (detail) {
   const playButton = document.querySelector("#play-replay");
   const pieces = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙", k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
   const initialFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+  let matchStatus = detail.dataset.matchStatus || "running";
   let events = [];
   let moves = [];
   let current = -1;
@@ -17,9 +19,9 @@ if (detail) {
   let playing = false;
   let playTimer = null;
 
-  const movesSoFar = () => moves.slice(0, current + 1);
+  const currentFen = () => current >= 0 ? moves[current].fen : initialFen;
   const renderBoard = () => {
-    const fen = current >= 0 ? moves[current].fen : initialFen;
+    const fen = currentFen();
     const placements = fen.split(" ")[0].split("/");
     const squares = new Map();
     placements.forEach((row, rankIndex) => {
@@ -85,6 +87,17 @@ if (detail) {
       button.setAttribute("aria-pressed", String(button.dataset.dialogue === dialogue));
     });
   };
+  const renderTurn = () => {
+    const atLatestPosition = current >= moves.length - 1;
+    if (matchStatus !== "running" && atLatestPosition) {
+      turnIndicator.textContent = "对局已结束";
+      turnIndicator.dataset.turn = "ended";
+      return;
+    }
+    const side = currentFen().split(" ")[1] === "b" ? "black" : "white";
+    turnIndicator.textContent = side === "black" ? "黑方行动" : "白方行动";
+    turnIndicator.dataset.turn = side;
+  };
   const render = () => {
     positionInput.max = String(moves.length);
     positionInput.value = String(current + 1);
@@ -92,6 +105,7 @@ if (detail) {
     document.querySelector("#previous-move").disabled = current < 0;
     document.querySelector("#next-move").disabled = current >= moves.length - 1;
     renderBoard();
+    renderTurn();
     renderMoves();
     renderDialogue();
   };
@@ -107,6 +121,7 @@ if (detail) {
     const response = await fetch(`/api/matches/${matchId}`);
     if (!response.ok) return null;
     const body = await response.json();
+    matchStatus = body.match.status;
     setEvents(body.events);
     const status = { running: "进行中", completed: "已完成", invalid: "无效" }[body.match.status];
     document.querySelector("#match-status").textContent = status;
@@ -145,6 +160,9 @@ if (detail) {
     const stream = new EventSource(`/api/matches/${matchId}/stream`);
     stream.onmessage = (message) => {
       const event = JSON.parse(message.data);
+      if (event.kind === "status") {
+        matchStatus = event.content.startsWith("invalid:") ? "invalid" : "completed";
+      }
       setEvents([event]);
       if (event.kind === "status") { stream.close(); snapshot(); }
     };

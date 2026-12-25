@@ -8,9 +8,7 @@ class ScriptedPlayer:
     """A deterministic test player; it receives the same blind dialogue as real players."""
 
     def __init__(self, script: str) -> None:
-        self._responses = iter(
-            line.strip() for line in script.splitlines() if line.strip()
-        )
+        self._responses = iter(line.strip() for line in script.splitlines() if line.strip())
 
     async def respond(self, messages: Sequence[Message]) -> str:
         while True:

@@ -1,5 +1,7 @@
+import contextlib
 import socket
 import threading
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -10,23 +12,45 @@ from playwright.sync_api import Browser, Page, sync_playwright
 from darkboard.web import create_app
 
 
-@pytest.fixture
-def live_server(tmp_path: Path) -> Iterator[str]:
+@contextlib.contextmanager
+def app_server(data_dir: Path) -> Iterator[str]:
+    data_dir.mkdir(parents=True, exist_ok=True)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    app = create_app(data_dir=tmp_path / "var")
+    app = create_app(data_dir=data_dir)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
-    while not server.started:
-        if not thread.is_alive():
-            raise RuntimeError("Darkboard test server stopped during startup")
-        threading.Event().wait(0.01)
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(timeout=5)
+    try:
+        while not server.started:
+            if not thread.is_alive():
+                raise RuntimeError("Darkboard test server stopped during startup")
+            threading.Event().wait(0.01)
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def wait_for_server(url: str, timeout: float = 10.0) -> None:
+    pause = threading.Event()
+    waited = 0.0
+    while waited < timeout:
+        try:
+            with urllib.request.urlopen(url, timeout=0.5):
+                return
+        except OSError:
+            pause.wait(0.05)
+            waited += 0.05
+    raise RuntimeError(f"Server did not start at {url}")
+
+
+@pytest.fixture
+def live_server(tmp_path: Path) -> Iterator[str]:
+    with app_server(tmp_path / "var") as url:
+        yield url
 
 
 @pytest.fixture(scope="session")

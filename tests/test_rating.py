@@ -27,6 +27,10 @@ def game(
     outcome: float,
     fingerprint: str | None = None,
     invalid: bool = False,
+    *,
+    rating_version_id: str | None = None,
+    purpose: str = "free",
+    created_at: str = "",
 ) -> RatingGame:
     return RatingGame(
         game_id=game_id,
@@ -36,6 +40,9 @@ def game(
         outcome=outcome,
         transcript_fingerprint=fingerprint if fingerprint is not None else f"fp-{game_id}",
         invalid=invalid,
+        rating_version_id=rating_version_id,
+        purpose=purpose,
+        created_at=created_at,
     )
 
 
@@ -329,12 +336,8 @@ def test_candidate_deduplicates_usable_games_and_handles_no_evidence():
         game("g4-copy", "p3", "cand", "s", 0.0, "fp4"),
     ]
 
-    baseline = estimate_candidate_rating(
-        "cand", references, unique, bootstrap_samples=40, seed=17
-    )
-    result = estimate_candidate_rating(
-        "cand", references, noisy, bootstrap_samples=40, seed=17
-    )
+    baseline = estimate_candidate_rating("cand", references, unique, bootstrap_samples=40, seed=17)
+    result = estimate_candidate_rating("cand", references, noisy, bootstrap_samples=40, seed=17)
     reversed_result = estimate_candidate_rating(
         "cand", references, list(reversed(noisy)), bootstrap_samples=40, seed=17
     )
@@ -354,9 +357,7 @@ def test_candidate_deduplicates_usable_games_and_handles_no_evidence():
         ([game("r1", "pr1", "cand", "r", 1.0)], {}),
     ]
     for games, refs in cases:
-        empty = estimate_candidate_rating(
-            "cand", refs, games, bootstrap_samples=30, seed=17
-        )
+        empty = estimate_candidate_rating("cand", refs, games, bootstrap_samples=30, seed=17)
         assert empty == RatingEstimate(
             player_id="cand",
             rating=None,
@@ -459,3 +460,146 @@ def test_mixed_four_player_pool_is_order_independent_and_pooled_at_anchor():
         assert estimate.ci_low is not None and estimate.ci_high is not None
         assert math.isfinite(estimate.ci_low) and math.isfinite(estimate.ci_high)
         assert estimate.ci_low < estimate.rating < estimate.ci_high
+
+
+def test_duplicates_are_scoped_to_rating_namespace_purpose_and_created_order():
+    same_transcript = "shared-fingerprint"
+    cross_version = estimate_reference_ratings(
+        [
+            game("g1", "p1", "a", "b", 1.0, same_transcript, rating_version_id="v1"),
+            game("g2", "p2", "a", "b", 1.0, same_transcript, rating_version_id="v2"),
+            game(
+                "g3",
+                "p3",
+                "a",
+                "b",
+                1.0,
+                same_transcript,
+                rating_version_id="v1",
+                purpose="candidate",
+            ),
+            game(
+                "g4",
+                "p4",
+                "a",
+                "b",
+                1.0,
+                same_transcript,
+                rating_version_id=None,
+                purpose="free",
+            ),
+        ],
+        bootstrap_samples=10,
+        seed=2,
+    )
+    assert cross_version["a"].effective_games == 4
+    assert cross_version["b"].effective_games == 4
+    assert cross_version["a"].duplicate_games == 0
+    assert cross_version["b"].duplicate_games == 0
+
+    # The earliest created_at record represents the duplicate group even when
+    # another copy has a lexicographically smaller game and pair id.
+    ordered = estimate_reference_ratings(
+        [
+            game(
+                "a-late",
+                "a-pair",
+                "a",
+                "b",
+                0.0,
+                "same",
+                rating_version_id="v1",
+                purpose="calibration",
+                created_at="2026-02-01T00:00:00+00:00",
+            ),
+            game(
+                "z-early",
+                "z-pair",
+                "a",
+                "b",
+                1.0,
+                "same",
+                rating_version_id="v1",
+                purpose="calibration",
+                created_at="2026-01-01T00:00:00+00:00",
+            ),
+        ],
+        bootstrap_samples=10,
+        seed=2,
+    )
+    assert ordered["a"].effective_games == 1
+    assert ordered["b"].effective_games == 1
+    assert ordered["a"].duplicate_games == 1
+    assert ordered["b"].duplicate_games == 1
+    assert ordered["a"].rating is not None and ordered["b"].rating is not None
+    assert ordered["a"].rating > 1500.0 > ordered["b"].rating
+
+
+def test_candidate_dedupes_with_the_same_namespace_and_created_order():
+    references = {"opp": 1500.0}
+    same_transcript = "candidate-shared"
+    namespaced = estimate_candidate_rating(
+        "cand",
+        references,
+        [
+            game(
+                "c1",
+                "p1",
+                "cand",
+                "opp",
+                0.0,
+                same_transcript,
+                rating_version_id="v1",
+                purpose="candidate",
+                created_at="2026-01-01T00:00:00+00:00",
+            ),
+            game(
+                "a2",
+                "a-pair",
+                "cand",
+                "opp",
+                1.0,
+                same_transcript,
+                rating_version_id="v1",
+                purpose="candidate",
+                created_at="2026-02-01T00:00:00+00:00",
+            ),
+        ],
+        bootstrap_samples=10,
+        seed=2,
+    )
+    assert namespaced.effective_games == 1
+    assert namespaced.duplicate_games == 1
+    assert namespaced.rating is not None
+    assert namespaced.rating < 1500.0
+
+    cross_version = estimate_candidate_rating(
+        "cand",
+        references,
+        [
+            game(
+                "g1",
+                "p1",
+                "cand",
+                "opp",
+                1.0,
+                same_transcript,
+                rating_version_id="v1",
+                purpose="candidate",
+            ),
+            game(
+                "g2",
+                "p2",
+                "cand",
+                "opp",
+                1.0,
+                same_transcript,
+                rating_version_id="v2",
+                purpose="candidate",
+            ),
+        ],
+        bootstrap_samples=10,
+        seed=2,
+    )
+    assert cross_version.effective_games == 2
+    assert cross_version.duplicate_games == 0

@@ -142,6 +142,10 @@ class MatchRunner:
             if not subscribers:
                 self._subscribers.pop(match_id, None)
 
+    def recover_interrupted(self) -> None:
+        self._store.invalidate_interrupted_matches()
+        self._ratings.finalize_pending()
+
     async def _run(self, record: MatchRecord) -> None:
         players: list[AIPlayer] = []
         final_event: MatchEvent | None = None
@@ -163,29 +167,28 @@ class MatchRunner:
             if final_event is not None:
                 self._publish(record.id, final_event)
         except asyncio.CancelledError:
-            self._store.invalidate_match(record.id)
+            event = self._store.invalidate_match(record.id)
+            if event is not None:
+                self._publish(record.id, event)
             raise
         except Exception:
-            self._store.invalidate_match(record.id)
-            sequence = len(self._store.list_events(record.id)) + 1
-            event = MatchEvent(
-                sequence=sequence,
-                kind="status",
-                actor="referee",
-                content="invalid:infrastructure",
-            )
-            self._store.append_event(record.id, event)
-            self._publish(record.id, event)
+            event = self._store.invalidate_match(record.id)
+            if event is not None:
+                self._publish(record.id, event)
         finally:
-            for player in players:
-                if isinstance(player, OpenAICompatiblePlayer):
-                    await player.close()
-            if record.rating_version_id is not None:
-                if record.purpose == "calibration":
-                    self._ratings.finalize_calibration(record.rating_version_id)
-                elif record.purpose == "candidate" and record.batch_id is not None:
-                    self._ratings.finalize_evaluation(record.batch_id)
-            self._tasks.pop(record.id, None)
+            try:
+                for player in players:
+                    if isinstance(player, OpenAICompatiblePlayer):
+                        await player.close()
+            finally:
+                try:
+                    if record.rating_version_id is not None:
+                        if record.purpose == "calibration":
+                            self._ratings.finalize_calibration(record.rating_version_id)
+                        elif record.purpose == "candidate" and record.batch_id is not None:
+                            self._ratings.finalize_evaluation(record.batch_id)
+                finally:
+                    self._tasks.pop(record.id, None)
 
     def _require_player(self, player_id: str) -> PlayerRecord:
         player = self._store.get_player(player_id)
@@ -198,3 +201,4 @@ class MatchRunner:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        self._ratings.finalize_pending()

@@ -25,12 +25,14 @@ ratings.
 Duplicates and invalid games
 ----------------------------
 Games flagged ``invalid`` are discarded before anything else.  Remaining
-records with the same ``(white_id, black_id, transcript_fingerprint)`` are
-one piece of evidence: the representative with the smallest
-``(pair_id, game_id, outcome)`` is kept and every other record is reported as
-a duplicate (``duplicate_games`` counts dropped records per participating
-player).  Participants whose games are all invalid or unusable still
-appear in the result with ``rating=None`` and ``effective_games=0``.
+records with the same ``(rating_version_id, purpose, white_id, black_id,
+transcript_fingerprint)`` are one piece of evidence; the representative with
+the smallest ``(created_at, game_id, pair_id, outcome)`` is kept and every
+other record is reported as a duplicate (``duplicate_games`` counts dropped
+records per participating player).  ``rating_version_id=None`` is its own
+namespace for free matches.  Participants whose games are all invalid or
+unusable still appear in the result with ``rating=None`` and
+``effective_games=0``.
 
 Confidence intervals
 --------------------
@@ -76,6 +78,9 @@ class RatingGame:
     outcome: float
     transcript_fingerprint: str
     invalid: bool = False
+    rating_version_id: str | None = None
+    purpose: str = "free"
+    created_at: str = ""
 
 
 @dataclass
@@ -101,19 +106,31 @@ def _game_sort_key(game: RatingGame) -> tuple[str, str, str, str, str, float]:
     )
 
 
+def _duplicate_key(game: RatingGame) -> tuple[bool, str, str, str, str, str]:
+    version = game.rating_version_id
+    return (
+        version is not None,
+        version or "",
+        game.purpose,
+        game.white_id,
+        game.black_id,
+        game.transcript_fingerprint,
+    )
+
+
+def _representative_key(game: RatingGame) -> tuple[str, str, str, float]:
+    return (game.created_at, game.game_id, game.pair_id, float(game.outcome))
+
+
 def _dedupe(games: Iterable[RatingGame]) -> tuple[list[RatingGame], list[RatingGame]]:
-    grouped: dict[tuple[str, str, str], list[RatingGame]] = defaultdict(list)
+    grouped: dict[tuple[bool, str, str, str, str, str], list[RatingGame]] = defaultdict(list)
     for game in games:
-        key = (game.white_id, game.black_id, game.transcript_fingerprint)
-        grouped[key].append(game)
+        grouped[_duplicate_key(game)].append(game)
 
     kept: list[RatingGame] = []
     duplicates: list[RatingGame] = []
     for key in sorted(grouped):
-        records = sorted(
-            grouped[key],
-            key=lambda g: (g.pair_id, g.game_id, float(g.outcome)),
-        )
+        records = sorted(grouped[key], key=_representative_key)
         kept.append(records[0])
         duplicates.extend(records[1:])
     return kept, duplicates
@@ -275,10 +292,7 @@ def _group_by_pair(games: list[RatingGame]) -> list[tuple[str, list[RatingGame]]
     grouped: dict[str, list[RatingGame]] = defaultdict(list)
     for game in games:
         grouped[game.pair_id].append(game)
-    return [
-        (pair_id, sorted(grouped[pair_id], key=_game_sort_key))
-        for pair_id in sorted(grouped)
-    ]
+    return [(pair_id, sorted(grouped[pair_id], key=_game_sort_key)) for pair_id in sorted(grouped)]
 
 
 def _resample_counts(group_count: int, rng: random.Random) -> list[int]:
@@ -395,8 +409,7 @@ def estimate_reference_ratings(
     kept_sorted = sorted(kept_games, key=_game_sort_key)
     index = {player_id: i for i, player_id in enumerate(active_players)}
     observations = [
-        (index[game.white_id], index[game.black_id], float(game.outcome))
-        for game in kept_sorted
+        (index[game.white_id], index[game.black_id], float(game.outcome)) for game in kept_sorted
     ]
 
     offsets = _fit_reference_offsets(observations, len(active_players))
@@ -413,9 +426,7 @@ def estimate_reference_ratings(
     for player_id in active_players:
         rating = anchor + full_offsets[player_id]
         bootstrap_ratings = [anchor + value for value in bootstrap_values[player_id]]
-        ci_low, ci_high = _confidence_interval(
-            rating, bootstrap_ratings, bootstrap_samples
-        )
+        ci_low, ci_high = _confidence_interval(rating, bootstrap_ratings, bootstrap_samples)
         results[player_id] = RatingEstimate(
             player_id=player_id,
             rating=rating,
@@ -521,19 +532,16 @@ def estimate_candidate_rating(
             continue
         considered.append((game, opponent, outcome))
 
-    grouped: dict[tuple[str, str, str], list[tuple[RatingGame, str, float]]] = defaultdict(list)
+    grouped: dict[tuple[bool, str, str, str, str, str], list[tuple[RatingGame, str, float]]] = (
+        defaultdict(list)
+    )
     for item in considered:
-        record = item[0]
-        key = (record.white_id, record.black_id, record.transcript_fingerprint)
-        grouped[key].append(item)
+        grouped[_duplicate_key(item[0])].append(item)
 
     kept_items: list[tuple[RatingGame, str, float]] = []
     duplicate_games = 0
     for key in sorted(grouped):
-        records = sorted(
-            grouped[key],
-            key=lambda item: (item[0].pair_id, item[0].game_id, float(item[0].outcome)),
-        )
+        records = sorted(grouped[key], key=lambda item: _representative_key(item[0]))
         kept_items.append(records[0])
         duplicate_games += len(records) - 1
 
@@ -550,9 +558,7 @@ def estimate_candidate_rating(
         )
 
     center = sum(frozen[opponent] for _, opponent, _ in kept_items) / effective_games
-    observations = [
-        (frozen[opponent] - center, outcome) for _, opponent, outcome in kept_items
-    ]
+    observations = [(frozen[opponent] - center, outcome) for _, opponent, outcome in kept_items]
     rating = center + _fit_candidate_offset(observations)
 
     bootstrap_ratings: list[float] = []
@@ -583,9 +589,7 @@ def estimate_candidate_rating(
             boot_offset = _fit_candidate_offset(boot_observations)
             bootstrap_ratings.append(boot_center + boot_offset)
 
-    ci_low, ci_high = _confidence_interval(
-        rating, bootstrap_ratings, bootstrap_samples
-    )
+    ci_low, ci_high = _confidence_interval(rating, bootstrap_ratings, bootstrap_samples)
     return RatingEstimate(
         player_id=candidate_id,
         rating=rating,

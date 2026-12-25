@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
 from darkboard.runner import MatchRunner
-from darkboard.store import Store, public_match, public_player
+from darkboard.store import PlayerRecord, Store, public_match, public_player
 
 PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
@@ -29,6 +29,10 @@ class PlayerRequest(BaseModel):
     temperature: float | None = 0.0
     max_tokens: int = Field(default=256, ge=1, le=4096)
     script: str = ""
+
+
+class ApiKeyRequest(BaseModel):
+    api_key: SecretStr
 
 
 class MatchRequest(BaseModel):
@@ -49,9 +53,19 @@ class EvaluationRequest(BaseModel):
 
 def create_app(*, data_dir: str | Path = "var") -> FastAPI:
     store = Store(Path(data_dir))
-    store.invalidate_interrupted_matches()
     api_keys: dict[str, str] = {}
     runner = MatchRunner(store, api_keys)
+    runner.recover_interrupted()
+
+    def require_api_keys(players: list[PlayerRecord]) -> None:
+        for player in players:
+            if player.provider == "openai_compatible" and player.id not in api_keys:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"{player.name} 的 API 密钥已随服务重启清除，请先在页面补交密钥后重试。"
+                    ),
+                )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -60,9 +74,6 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
         store.close()
 
     app = FastAPI(title="Darkboard", version="0.1.0", lifespan=lifespan)
-    app.state.store = store
-    app.state.api_keys = api_keys
-    app.state.runner = runner
     app.mount(
         "/static",
         StaticFiles(directory=PACKAGE_DIR / "static"),
@@ -83,15 +94,12 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             if selected is not None
             else set()
         )
-        effective_games = 0
-        if selected is not None:
-            rated_matches = store.matches_for_version(
-                selected.id, "calibration"
-            ) + store.matches_for_version(selected.id, "candidate")
-            effective_games = sum(
-                match.status == "completed" and match.duplicate_of is None
-                for match in rated_matches
-            )
+        has_reference_ratings = bool(
+            selected is not None
+            and selected.status == "ready"
+            and store.reference_rating_map(selected.id)
+        )
+        effective_games = store.effective_match_count(selected.id) if selected is not None else 0
         return TEMPLATES.TemplateResponse(
             request=request,
             name="index.html",
@@ -103,6 +111,8 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                 "entries": entries,
                 "effective_games": effective_games,
                 "rating_pending": store.has_pending_rating_work(),
+                "has_reference_ratings": has_reference_ratings,
+                "configured_key_ids": set(api_keys),
                 "candidates": [player for player in players if player.id not in reference_ids],
             },
         )
@@ -134,8 +144,8 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
     async def download_transcript(match_id: str) -> FileResponse:
         if store.get_match(match_id) is None:
             raise HTTPException(status_code=404, detail="对局不存在。")
-        path = store.data_dir / "transcripts" / f"{match_id}.jsonl"
-        if not path.exists():
+        path = store.transcript_file(match_id)
+        if path is None:
             raise HTTPException(status_code=404, detail="对局尚无文字记录。")
         return FileResponse(
             path,
@@ -170,18 +180,28 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             api_keys[player.id] = payload.api_key.get_secret_value()
         return public_player(player)
 
+    @app.put("/api/players/{player_id}/api-key")
+    async def set_player_api_key(player_id: str, payload: ApiKeyRequest) -> dict[str, object]:
+        player = store.get_player(player_id)
+        if player is None:
+            raise HTTPException(status_code=404, detail="AI Player 不存在。")
+        if player.provider != "openai_compatible":
+            raise HTTPException(
+                status_code=409, detail="只有 OpenAI 兼容 AI Player 需要 API 密钥。"
+            )
+        api_key = payload.api_key.get_secret_value()
+        if not api_key:
+            raise HTTPException(status_code=422, detail="API 密钥不能为空。")
+        api_keys[player_id] = api_key
+        return public_player(player)
+
     @app.post("/api/matches", status_code=202)
     async def start_match(payload: MatchRequest) -> dict[str, object]:
         white = store.get_player(payload.white_id)
         black = store.get_player(payload.black_id)
         if white is None or black is None:
             raise HTTPException(status_code=404, detail="AI Player 不存在。")
-        for player in (white, black):
-            if player.provider == "openai_compatible" and player.id not in api_keys:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"{player.name} 的密钥已随服务重启清除，请重新配置 AI。",
-                )
+        require_api_keys([white, black])
         records = runner.start_pair(white_id=white.id, black_id=black.id)
         return {"matches": [public_match(record) for record in records]}
 
@@ -191,8 +211,13 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
         player_ids = list(dict.fromkeys(payload.player_ids))
         if not name or len(player_ids) < 2:
             raise HTTPException(status_code=422, detail="参考池至少需要两名不同 AI。")
-        if any(store.get_player(player_id) is None for player_id in player_ids):
-            raise HTTPException(status_code=404, detail="参考池包含不存在的 AI Player。")
+        players: list[PlayerRecord] = []
+        for player_id in player_ids:
+            player = store.get_player(player_id)
+            if player is None:
+                raise HTTPException(status_code=404, detail="参考池包含不存在的 AI Player。")
+            players.append(player)
+        require_api_keys(players)
         try:
             version = runner.start_calibration(name=name, player_ids=player_ids)
         except sqlite3.IntegrityError:
@@ -204,13 +229,30 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
         version = store.get_rating_version(payload.rating_version_id)
         if version is None or version.status != "ready":
             raise HTTPException(status_code=409, detail="请先完成参考池校准。")
-        if store.get_player(payload.candidate_id) is None:
+        candidate = store.get_player(payload.candidate_id)
+        if candidate is None:
             raise HTTPException(status_code=404, detail="候选 AI Player 不存在。")
-        batch = runner.start_evaluation(
-            rating_version_id=payload.rating_version_id,
-            candidate_id=payload.candidate_id,
-            pairs_per_reference=payload.pairs_per_reference,
-        )
+        references = store.reference_rating_map(payload.rating_version_id)
+        if not references:
+            raise HTTPException(
+                status_code=409,
+                detail="该评分版本没有可用的参考评分，请先完成有效校准或选择其他版本。",
+            )
+        reference_players: list[PlayerRecord] = []
+        for reference_id in references:
+            reference = store.get_player(reference_id)
+            if reference is None:
+                raise HTTPException(status_code=404, detail="参考 AI Player 不存在。")
+            reference_players.append(reference)
+        require_api_keys([candidate, *reference_players])
+        try:
+            batch = runner.start_evaluation(
+                rating_version_id=payload.rating_version_id,
+                candidate_id=payload.candidate_id,
+                pairs_per_reference=payload.pairs_per_reference,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
         return {"batch": asdict(batch)}
 
     @app.get("/api/matches/{match_id}")
@@ -220,6 +262,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             raise HTTPException(status_code=404, detail="对局不存在。")
         return {
             "match": public_match(match),
+            "metadata": store.match_metadata(match),
             "events": [asdict(event) for event in store.list_events(match_id)],
         }
 
@@ -237,10 +280,16 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                     yield f"id: {event.sequence}\ndata: {json.dumps(asdict(event))}\n\n"
                     if event.kind == "status":
                         return
+                current = store.get_match(match_id)
+                if current is None or current.status != "running":
+                    return
                 while True:
                     try:
                         event = await asyncio.wait_for(queue.get(), timeout=15)
                     except TimeoutError:
+                        current = store.get_match(match_id)
+                        if current is None or current.status != "running":
+                            return
                         yield ": keepalive\n\n"
                         continue
                     if event.sequence <= last_sequence:

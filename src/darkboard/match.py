@@ -14,6 +14,8 @@ FEN, legal-move list, or position summary. Track the position from the dialogue.
 Reply with exactly one coordinate move such as e2e4 or e7e8q, or resign.
 Do not use code fences, explanations, or any other text."""
 
+PROTOCOL_VERSION = "darkboard-blind-chess-v1"
+
 
 class MatchStatus(StrEnum):
     COMPLETED = "completed"
@@ -131,6 +133,10 @@ class MatchService:
             black_dialogue=tuple(self._messages["black"]),
         )
 
+    def _forfeit(self, board: chess.Board, actor: str, reason: TerminationReason) -> MatchResult:
+        outcome = Outcome.BLACK_WIN if actor == "white" else Outcome.WHITE_WIN
+        return self._result(board, outcome, reason)
+
     def _automatic_result(self, board: chess.Board) -> MatchResult | None:
         if not board.is_game_over(claim_draw=True):
             return None
@@ -169,8 +175,7 @@ class MatchService:
                     )
                 except TimeoutError:
                     self._record("timeout", actor, "Player response timed out.")
-                    outcome = Outcome.WHITE_WIN if opponent == "white" else Outcome.BLACK_WIN
-                    return self._result(board, outcome, TerminationReason.TIMEOUT)
+                    return self._forfeit(board, actor, TerminationReason.TIMEOUT)
                 except InfrastructureError as error:
                     self._record("infrastructure_error", "referee", str(error))
                     return self._result(
@@ -183,12 +188,10 @@ class MatchService:
                 command = response.strip()
                 if not command:
                     self._record("refusal", actor, "Player returned no formal response.")
-                    outcome = Outcome.WHITE_WIN if opponent == "white" else Outcome.BLACK_WIN
-                    return self._result(board, outcome, TerminationReason.REFUSAL)
+                    return self._forfeit(board, actor, TerminationReason.REFUSAL)
                 if command == "resign":
                     self._record("resignation", actor, response)
-                    outcome = Outcome.WHITE_WIN if opponent == "white" else Outcome.BLACK_WIN
-                    return self._result(board, outcome, TerminationReason.RESIGNATION)
+                    return self._forfeit(board, actor, TerminationReason.RESIGNATION)
                 try:
                     if re.fullmatch(r"[a-h][1-8][a-h][1-8][nbrq]?", command) is None:
                         raise chess.InvalidMoveError("not coordinate chess")
@@ -197,8 +200,7 @@ class MatchService:
                 except (chess.InvalidMoveError, chess.IllegalMoveError):
                     self._record("invalid_response", actor, response)
                     if attempt == 1:
-                        outcome = Outcome.WHITE_WIN if opponent == "white" else Outcome.BLACK_WIN
-                        return self._result(board, outcome, TerminationReason.ILLEGAL_MOVES)
+                        return self._forfeit(board, actor, TerminationReason.ILLEGAL_MOVES)
                     self._record_message(
                         actor,
                         "user",

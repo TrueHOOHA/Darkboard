@@ -6,9 +6,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from darkboard.match import MatchEvent, MatchResult, MatchStatus
+from darkboard.match import (
+    PROTOCOL_VERSION,
+    MatchEvent,
+    MatchResult,
+    MatchStatus,
+    TerminationReason,
+)
 from darkboard.rating import RatingEstimate
 
 
@@ -75,6 +81,36 @@ class LeaderboardEntry:
     ci_high: float | None
     effective_games: int
     duplicate_games: int
+
+
+def player_config_snapshot(player: PlayerRecord) -> dict[str, Any]:
+    return {
+        "id": player.id,
+        "name": player.name,
+        "provider": player.provider,
+        "model": player.model,
+        "base_url": player.base_url,
+        "temperature": player.temperature,
+        "max_tokens": player.max_tokens,
+        "script": player.script,
+    }
+
+
+def build_match_metadata(
+    match: MatchRecord, white: PlayerRecord, black: PlayerRecord
+) -> dict[str, Any]:
+    return {
+        "kind": "metadata",
+        "protocol_version": PROTOCOL_VERSION,
+        "match_id": match.id,
+        "pair_id": match.pair_id,
+        "rating_version_id": match.rating_version_id,
+        "purpose": match.purpose,
+        "batch_id": match.batch_id,
+        "created_at": match.created_at,
+        "white": player_config_snapshot(white),
+        "black": player_config_snapshot(black),
+    }
 
 
 class Store:
@@ -277,6 +313,164 @@ class Store:
             ).fetchall()
         return [PlayerRecord(**dict(row)) for row in rows]
 
+    def _transcript_path(self, match_id: str) -> Path:
+        return self.data_dir / "transcripts" / f"{match_id}.jsonl"
+
+    def transcript_file(self, match_id: str) -> Path | None:
+        path = self._transcript_path(match_id)
+        return path if path.exists() else None
+
+    def _match_row_locked(self, match_id: str) -> sqlite3.Row | None:
+        return cast(
+            sqlite3.Row | None,
+            self._connection.execute(
+                """
+                SELECT m.*, w.name AS white_name, b.name AS black_name
+                FROM matches m
+                JOIN players w ON w.id = m.white_id
+                JOIN players b ON b.id = m.black_id
+                WHERE m.id = ?
+                """,
+                (match_id,),
+            ).fetchone(),
+        )
+
+    def _metadata_for_match_locked(self, match: MatchRecord) -> dict[str, Any]:
+        white_row = self._connection.execute(
+            "SELECT * FROM players WHERE id = ?", (match.white_id,)
+        ).fetchone()
+        black_row = self._connection.execute(
+            "SELECT * FROM players WHERE id = ?", (match.black_id,)
+        ).fetchone()
+        if white_row is None or black_row is None:
+            raise RuntimeError("match players disappeared")
+        return build_match_metadata(
+            match,
+            PlayerRecord(**dict(white_row)),
+            PlayerRecord(**dict(black_row)),
+        )
+
+    def match_metadata(self, match: MatchRecord) -> dict[str, Any]:
+        with self._lock:
+            row = self._match_row_locked(match.id)
+            if row is None:
+                raise RuntimeError("match disappeared")
+            return self._metadata_for_match_locked(self._match_from_row(row))
+
+    def _ensure_transcript_header_locked(self, match_id: str) -> None:
+        path = self._transcript_path(match_id)
+        if path.exists():
+            return
+        row = self._match_row_locked(match_id)
+        if row is None:
+            raise RuntimeError("match disappeared")
+        metadata = self._metadata_for_match_locked(self._match_from_row(row))
+        path.write_text(json.dumps(metadata, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _append_transcript_locked(self, match_id: str, payload: dict[str, Any]) -> None:
+        path = self._transcript_path(match_id)
+        with path.open("a", encoding="utf-8") as transcript:
+            transcript.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+    @staticmethod
+    def _event_from_row(row: sqlite3.Row) -> MatchEvent:
+        return MatchEvent(
+            sequence=row["sequence"],
+            kind=row["kind"],
+            actor=row["actor"],
+            content=row["content"],
+            role=row["role"],
+            move_uci=row["move_uci"],
+            san=row["san"],
+            fen=row["fen"],
+        )
+
+    def _insert_event_locked(self, match_id: str, event: MatchEvent) -> None:
+        self._connection.execute(
+            """
+            INSERT INTO events (
+                match_id, sequence, kind, actor, content, role, move_uci, san, fen
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                match_id,
+                event.sequence,
+                event.kind,
+                event.actor,
+                event.content,
+                event.role,
+                event.move_uci,
+                event.san,
+                event.fen,
+            ),
+        )
+        if event.kind == "move":
+            self._connection.execute(
+                """
+                UPDATE matches
+                SET plies = (
+                    SELECT COUNT(*) FROM events WHERE match_id = ? AND kind = 'move'
+                )
+                WHERE id = ?
+                """,
+                (match_id, match_id),
+            )
+        self._ensure_transcript_header_locked(match_id)
+        self._append_transcript_locked(match_id, asdict(event))
+
+    @staticmethod
+    def _result_summary(
+        *,
+        status: str,
+        outcome: str | None,
+        reason: str,
+        plies: int,
+        fingerprint: str | None,
+        duplicate_of: str | None,
+    ) -> dict[str, Any]:
+        return {
+            "kind": "result",
+            "status": status,
+            "outcome": outcome,
+            "reason": reason,
+            "plies": plies,
+            "fingerprint": fingerprint,
+            "duplicate_of": duplicate_of,
+        }
+
+    def _recompute_duplicates_locked(
+        self, match_id: str, match: MatchRecord, fingerprint: str
+    ) -> str | None:
+        rows = self._connection.execute(
+            """
+            SELECT id FROM matches
+            WHERE status = 'completed'
+              AND rating_version_id IS ?
+              AND purpose = ?
+              AND white_id = ?
+              AND black_id = ?
+              AND fingerprint = ?
+            ORDER BY created_at, id
+            """,
+            (
+                match.rating_version_id,
+                match.purpose,
+                match.white_id,
+                match.black_id,
+                fingerprint,
+            ),
+        ).fetchall()
+        if not rows:
+            return None
+        representative_id = rows[0]["id"]
+        for row in rows:
+            duplicate_of = None if row["id"] == representative_id else representative_id
+            self._connection.execute(
+                "UPDATE matches SET duplicate_of = ? WHERE id = ?",
+                (duplicate_of, row["id"]),
+            )
+        return None if match_id == representative_id else representative_id
+
     def create_match(
         self,
         *,
@@ -308,6 +502,7 @@ class Store:
                     batch_id,
                 ),
             )
+            self._ensure_transcript_header_locked(match_id)
         match = self.get_match(match_id)
         if match is None:
             raise RuntimeError("created match could not be read")
@@ -315,16 +510,7 @@ class Store:
 
     def get_match(self, match_id: str) -> MatchRecord | None:
         with self._lock:
-            row = self._connection.execute(
-                """
-                SELECT m.*, w.name AS white_name, b.name AS black_name
-                FROM matches m
-                JOIN players w ON w.id = m.white_id
-                JOIN players b ON b.id = m.black_id
-                WHERE m.id = ?
-                """,
-                (match_id,),
-            ).fetchone()
+            row = self._match_row_locked(match_id)
         return self._match_from_row(row) if row is not None else None
 
     def list_matches(self) -> list[MatchRecord]:
@@ -347,122 +533,127 @@ class Store:
 
     def append_event(self, match_id: str, event: MatchEvent) -> None:
         with self._lock, self._connection:
-            self._connection.execute(
-                """
-                INSERT INTO events (
-                    match_id, sequence, kind, actor, content, role, move_uci, san, fen
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    match_id,
-                    event.sequence,
-                    event.kind,
-                    event.actor,
-                    event.content,
-                    event.role,
-                    event.move_uci,
-                    event.san,
-                    event.fen,
-                ),
-            )
-        path = self.data_dir / "transcripts" / f"{match_id}.jsonl"
-        with path.open("a", encoding="utf-8") as transcript:
-            transcript.write(json.dumps(asdict(event), ensure_ascii=False) + "\n")
+            self._insert_event_locked(match_id, event)
 
     def list_events(self, match_id: str) -> list[MatchEvent]:
         with self._lock:
             rows = self._connection.execute(
                 "SELECT * FROM events WHERE match_id = ? ORDER BY sequence", (match_id,)
             ).fetchall()
-        return [
-            MatchEvent(
-                sequence=row["sequence"],
-                kind=row["kind"],
-                actor=row["actor"],
-                content=row["content"],
-                role=row["role"],
-                move_uci=row["move_uci"],
-                san=row["san"],
-                fen=row["fen"],
-            )
-            for row in rows
-        ]
+        return [self._event_from_row(row) for row in rows]
 
     def finish_match(self, match_id: str, result: MatchResult, fingerprint: str) -> None:
-        duplicate_of = None
-        if result.status is MatchStatus.COMPLETED:
-            match = self.get_match(match_id)
-            if match is not None:
-                with self._lock:
-                    row = self._connection.execute(
-                        """
-                        SELECT id FROM matches
-                        WHERE id != ? AND white_id = ? AND black_id = ? AND fingerprint = ?
-                          AND status = 'completed'
-                        ORDER BY created_at, id LIMIT 1
-                        """,
-                        (match_id, match.white_id, match.black_id, fingerprint),
-                    ).fetchone()
-                duplicate_of = row["id"] if row is not None else None
         with self._lock, self._connection:
+            row = self._match_row_locked(match_id)
+            if row is None:
+                raise RuntimeError("match disappeared")
+            match = self._match_from_row(row)
+            if match.status != "running":
+                return
+            outcome = result.outcome.value if result.outcome is not None else None
             self._connection.execute(
                 """
                 UPDATE matches
                 SET status = ?, outcome = ?, reason = ?, plies = ?, finished_at = ?,
-                    fingerprint = ?, duplicate_of = ?
-                WHERE id = ?
+                    fingerprint = ?, duplicate_of = NULL
+                WHERE id = ? AND status = 'running'
                 """,
                 (
                     result.status.value,
-                    result.outcome.value if result.outcome is not None else None,
+                    outcome,
                     result.reason.value,
                     result.plies,
                     datetime.now(UTC).isoformat(),
                     fingerprint,
-                    duplicate_of,
                     match_id,
                 ),
             )
-        summary = {
-            "kind": "result",
-            "status": result.status.value,
-            "outcome": result.outcome.value if result.outcome is not None else None,
-            "reason": result.reason.value,
-            "plies": result.plies,
-            "fingerprint": fingerprint,
-            "duplicate_of": duplicate_of,
-        }
-        path = self.data_dir / "transcripts" / f"{match_id}.jsonl"
-        with path.open("a", encoding="utf-8") as transcript:
-            transcript.write(json.dumps(summary, ensure_ascii=False) + "\n")
-
-    def invalidate_match(self, match_id: str) -> None:
-        with self._lock, self._connection:
-            self._connection.execute(
-                """
-                UPDATE matches
-                SET status = 'invalid', outcome = NULL, reason = 'infrastructure',
-                    finished_at = ?
-                WHERE id = ? AND status = 'running'
-                """,
-                (datetime.now(UTC).isoformat(), match_id),
+            duplicate_of = None
+            if result.status is MatchStatus.COMPLETED:
+                duplicate_of = self._recompute_duplicates_locked(match_id, match, fingerprint)
+            self._ensure_transcript_header_locked(match_id)
+            self._append_transcript_locked(
+                match_id,
+                self._result_summary(
+                    status=result.status.value,
+                    outcome=outcome,
+                    reason=result.reason.value,
+                    plies=result.plies,
+                    fingerprint=fingerprint,
+                    duplicate_of=duplicate_of,
+                ),
             )
 
-    def invalidate_interrupted_matches(self) -> None:
-        with self._lock, self._connection:
-            self._connection.execute(
-                """
-                UPDATE matches
-                SET status = 'invalid', outcome = NULL, reason = 'infrastructure',
-                    finished_at = ?
-                WHERE status = 'running'
-                """,
-                (datetime.now(UTC).isoformat(),),
+    def _invalidate_running_match_locked(self, match_id: str) -> MatchEvent | None:
+        row = self._match_row_locked(match_id)
+        if row is None:
+            return None
+        match = self._match_from_row(row)
+        if match.status != "running":
+            return None
+        status_row = self._connection.execute(
+            """
+            SELECT * FROM events
+            WHERE match_id = ? AND kind = 'status'
+            ORDER BY sequence DESC LIMIT 1
+            """,
+            (match_id,),
+        ).fetchone()
+        if status_row is not None:
+            event = self._event_from_row(status_row)
+        else:
+            next_row = self._connection.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM events WHERE match_id = ?",
+                (match_id,),
+            ).fetchone()
+            sequence = int(next_row["next"]) if next_row is not None else 1
+            event = MatchEvent(
+                sequence=sequence,
+                kind="status",
+                actor="referee",
+                content=f"invalid:{TerminationReason.INFRASTRUCTURE.value}",
             )
+            self._insert_event_locked(match_id, event)
+        self._connection.execute(
+            """
+            UPDATE matches
+            SET status = 'invalid', outcome = NULL, reason = 'infrastructure',
+                finished_at = ?, duplicate_of = NULL
+            WHERE id = ? AND status = 'running'
+            """,
+            (datetime.now(UTC).isoformat(), match_id),
+        )
+        self._ensure_transcript_header_locked(match_id)
+        self._append_transcript_locked(
+            match_id,
+            self._result_summary(
+                status=MatchStatus.INVALID.value,
+                outcome=None,
+                reason=TerminationReason.INFRASTRUCTURE.value,
+                plies=match.plies,
+                fingerprint=match.fingerprint,
+                duplicate_of=None,
+            ),
+        )
+        return event
 
-    def create_rating_version(
-        self, *, name: str, player_ids: Sequence[str]
-    ) -> RatingVersionRecord:
+    def invalidate_match(self, match_id: str) -> MatchEvent | None:
+        with self._lock, self._connection:
+            return self._invalidate_running_match_locked(match_id)
+
+    def invalidate_interrupted_matches(self) -> list[MatchEvent]:
+        events: list[MatchEvent] = []
+        with self._lock, self._connection:
+            rows = self._connection.execute(
+                "SELECT id FROM matches WHERE status = 'running' ORDER BY created_at, id"
+            ).fetchall()
+            for row in rows:
+                event = self._invalidate_running_match_locked(row["id"])
+                if event is not None:
+                    events.append(event)
+        return events
+
+    def create_rating_version(self, *, name: str, player_ids: Sequence[str]) -> RatingVersionRecord:
         version = RatingVersionRecord(
             id=uuid.uuid4().hex,
             name=name,
@@ -541,6 +732,16 @@ class Store:
                 "SELECT * FROM evaluation_batches WHERE id = ?", (batch_id,)
             ).fetchone()
         return EvaluationBatchRecord(**dict(row)) if row is not None else None
+
+    def list_running_evaluation_batches(self) -> list[EvaluationBatchRecord]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT * FROM evaluation_batches
+                WHERE status = 'running' ORDER BY created_at, id
+                """
+            ).fetchall()
+        return [EvaluationBatchRecord(**dict(row)) for row in rows]
 
     def matches_for_version(self, version_id: str, purpose: str) -> list[MatchRecord]:
         with self._lock:
@@ -689,6 +890,17 @@ class Store:
                 entry.player_id,
             ),
         )
+
+    def effective_match_count(self, version_id: str) -> int:
+        with self._lock:
+            row = self._connection.execute(
+                """
+                SELECT COUNT(*) AS count FROM matches
+                WHERE rating_version_id = ? AND status = 'completed' AND duplicate_of IS NULL
+                """,
+                (version_id,),
+            ).fetchone()
+        return int(row["count"]) if row is not None else 0
 
     def has_pending_rating_work(self) -> bool:
         with self._lock:

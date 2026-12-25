@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}盲棋对局 · Darkboard{% endblock %}
 {% block content %}
-<div id="match-detail" data-match-id="{{ match.id }}">
+<div id="match-detail" data-match-id="{{ match.id }}" data-match-status="{{ match.status }}">
   <header class="page-header">
     <div><p class="eyebrow">HUMAN-ONLY SPECTATOR VIEW</p><h1>盲棋对局</h1><p class="page-description"><span class="white-dot"></span>{{ match.white_name }} <span class="versus">VS</span> {{ match.black_name }}<br>你看到的是全知棋盘；双方 AI 仍只见各自的文字。</p></div>
     <div class="match-actions"><span id="match-status" class="badge">{{ {'running': '进行中', 'completed': '已完成', 'invalid': '无效'}[match.status] }}</span><a class="secondary-button download-button" href="/matches/{{ match.id }}/transcript">下载 JSONL</a></div>
@@ -10,6 +10,7 @@
     <section class="board-panel" aria-label="棋盘与回放">
       <div class="player-ruler"><span>黑方</span><strong>{{ match.black_name }}</strong></div>
       <div id="chessboard" class="chessboard" role="grid" aria-label="人类全知棋盘"></div>
+      <div class="board-status-row"><span id="turn-indicator" class="turn-indicator" aria-live="polite" data-turn="{{ 'ended' if match.status != 'running' else 'white' }}">{{ '对局已结束' if match.status != 'running' else '白方行动' }}</span></div>
       <div class="player-ruler"><span>白方</span><strong>{{ match.white_name }}</strong></div>
       <div class="replay-controls">
         <button class="secondary-button" id="previous-move" type="button">上一步</button>

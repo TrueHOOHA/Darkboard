@@ -1,20 +1,34 @@
 from darkboard.match import Outcome
-from darkboard.rating import RatingGame, estimate_candidate_rating, estimate_reference_ratings
+from darkboard.rating import (
+    RatingEstimate,
+    RatingGame,
+    estimate_candidate_rating,
+    estimate_reference_ratings,
+)
 from darkboard.store import MatchRecord, Store
+
+_OUTCOME_SCORES = {
+    Outcome.WHITE_WIN.value: 1.0,
+    Outcome.BLACK_WIN.value: 0.0,
+    Outcome.DRAW.value: 0.5,
+}
 
 
 def rating_games(matches: list[MatchRecord]) -> list[RatingGame]:
     games = []
     for match in matches:
-        outcome = (
-            {
-                Outcome.WHITE_WIN.value: 1.0,
-                Outcome.BLACK_WIN.value: 0.0,
-                Outcome.DRAW.value: 0.5,
-            }.get(match.outcome, 0.0)
-            if match.outcome is not None
-            else 0.0
-        )
+        if match.status == "completed":
+            score = _OUTCOME_SCORES.get(match.outcome) if match.outcome is not None else None
+            if score is None:
+                raise ValueError(
+                    f"Completed match {match.id} has unknown outcome {match.outcome!r}."
+                )
+            outcome = score
+            invalid = False
+        else:
+            # Invalid matches keep a placeholder outcome but are always excluded.
+            outcome = 0.0
+            invalid = True
         games.append(
             RatingGame(
                 game_id=match.id,
@@ -23,7 +37,10 @@ def rating_games(matches: list[MatchRecord]) -> list[RatingGame]:
                 black_id=match.black_id,
                 outcome=outcome,
                 transcript_fingerprint=match.fingerprint or match.id,
-                invalid=match.status != "completed" or match.outcome is None,
+                invalid=invalid,
+                rating_version_id=match.rating_version_id,
+                purpose=match.purpose,
+                created_at=match.created_at,
             )
         )
     return games
@@ -38,9 +55,21 @@ class RatingService:
         if version is None or version.status != "calibrating":
             return
         matches = self._store.matches_for_version(version_id, "calibration")
-        if not matches or any(match.status == "running" for match in matches):
+        if any(match.status == "running" for match in matches):
             return
         estimates = estimate_reference_ratings(rating_games(matches))
+        if not matches:
+            estimates = {
+                member.id: RatingEstimate(
+                    player_id=member.id,
+                    rating=None,
+                    ci_low=None,
+                    ci_high=None,
+                    effective_games=0,
+                    duplicate_games=0,
+                )
+                for member in self._store.reference_members(version_id)
+            }
         self._store.save_reference_ratings(version_id, estimates)
 
     def finalize_evaluation(self, batch_id: str) -> None:
@@ -48,15 +77,20 @@ class RatingService:
         if batch is None or batch.status != "running":
             return
         batch_matches = self._store.matches_for_batch(batch_id)
-        if not batch_matches or any(match.status == "running" for match in batch_matches):
+        if any(match.status == "running" for match in batch_matches):
             return
         references = self._store.reference_rating_map(batch.rating_version_id)
-        matches = self._store.matches_for_candidate(
-            batch.rating_version_id, batch.candidate_id
-        )
+        matches = self._store.matches_for_candidate(batch.rating_version_id, batch.candidate_id)
         estimate = estimate_candidate_rating(
             batch.candidate_id,
             references,
             rating_games(matches),
         )
         self._store.save_candidate_rating(batch_id, estimate)
+
+    def finalize_pending(self) -> None:
+        for version in self._store.list_rating_versions():
+            if version.status == "calibrating":
+                self.finalize_calibration(version.id)
+        for batch in self._store.list_running_evaluation_batches():
+            self.finalize_evaluation(batch.id)
