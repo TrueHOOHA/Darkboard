@@ -5,19 +5,19 @@ import uuid
 from itertools import combinations
 
 from darkboard.demo import ScriptedPlayer
+from darkboard.domain import GameKind, MatchPurpose
 from darkboard.match import MatchEvent, MatchService
 from darkboard.openai_player import OpenAICompatiblePlayer
 from darkboard.players import AIPlayer, InfrastructureError
 from darkboard.rating_service import RatingService
-from darkboard.store import (
-    DEFAULT_GAME_KIND,
+from darkboard.storage.records import (
     EvaluationBatchRecord,
     MatchOrigin,
     MatchRecord,
     PlayerRecord,
     RatingVersionRecord,
-    Store,
 )
+from darkboard.store import Store
 
 
 class MatchRunner:
@@ -60,12 +60,13 @@ class MatchRunner:
         *,
         name: str,
         player_ids: list[str],
-        game_kind: str = DEFAULT_GAME_KIND,
+        game_kind: GameKind | str = GameKind.CHESS,
     ) -> RatingVersionRecord:
+        kind = GameKind.parse(game_kind)
         if len(set(player_ids)) < 2:
             raise ValueError("A reference pool needs at least two distinct AI Players.")
         version = self._store.ratings.create_version(
-            name=name, player_ids=player_ids, game_kind=game_kind
+            name=name, player_ids=player_ids, game_kind=kind
         )
         members = self._store.ratings.reference_members(version.id)
         origin = MatchOrigin.calibration(version.id, game_kind=version.game_kind)
@@ -194,9 +195,11 @@ class MatchRunner:
             finally:
                 try:
                     if record.rating_version_id is not None:
-                        if record.purpose == "calibration":
+                        if record.purpose is MatchPurpose.CALIBRATION:
                             self._ratings.finalize_calibration(record.rating_version_id)
-                        elif record.purpose == "candidate" and record.batch_id is not None:
+                        elif (
+                            record.purpose is MatchPurpose.CANDIDATE and record.batch_id is not None
+                        ):
                             self._ratings.finalize_evaluation(record.batch_id)
                 finally:
                     self._tasks.pop(record.id, None)

@@ -14,7 +14,8 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
 from darkboard.runner import MatchRunner
-from darkboard.store import PlayerRecord, Store, public_match, public_player
+from darkboard.storage.records import PlayerRecord, public_match, public_player
+from darkboard.store import Store
 
 PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")

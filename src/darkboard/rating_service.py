@@ -1,3 +1,4 @@
+from darkboard.domain import MatchPurpose
 from darkboard.match import Outcome
 from darkboard.rating import (
     RatingEstimate,
@@ -5,13 +6,22 @@ from darkboard.rating import (
     estimate_candidate_rating,
     estimate_reference_ratings,
 )
-from darkboard.store import MatchRecord, Store
+from darkboard.storage.records import MatchRecord, RatingVersionRecord
+from darkboard.store import Store
 
 _OUTCOME_SCORES = {
     Outcome.WHITE_WIN.value: 1.0,
     Outcome.BLACK_WIN.value: 0.0,
     Outcome.DRAW.value: 0.5,
 }
+
+
+def _validate_game_kind(version: RatingVersionRecord, matches: list[MatchRecord]) -> None:
+    if any(match.game_kind is not version.game_kind for match in matches):
+        raise ValueError(
+            f"Rating version {version.id} game kind {version.game_kind.value!r} "
+            "does not match its matches."
+        )
 
 
 def rating_games(matches: list[MatchRecord]) -> list[RatingGame]:
@@ -55,7 +65,8 @@ class RatingService:
         version = self._store.ratings.get_version(version_id)
         if version is None or version.status != "calibrating":
             return
-        matches = self._store.matches.for_version(version_id, "calibration")
+        matches = self._store.matches.for_version(version_id, MatchPurpose.CALIBRATION)
+        _validate_game_kind(version, matches)
         if any(match.status == "running" for match in matches):
             return
         estimates = estimate_reference_ratings(rating_games(matches))
@@ -77,11 +88,15 @@ class RatingService:
         batch = self._store.ratings.get_batch(batch_id)
         if batch is None or batch.status != "running":
             return
+        version = self._store.ratings.get_version(batch.rating_version_id)
+        if version is None:
+            raise ValueError("evaluation batch references a missing rating version")
         batch_matches = self._store.matches.for_batch(batch_id)
+        matches = self._store.matches.for_candidate(batch.rating_version_id, batch.candidate_id)
+        _validate_game_kind(version, [*batch_matches, *matches])
         if any(match.status == "running" for match in batch_matches):
             return
         references = self._store.ratings.reference_rating_map(batch.rating_version_id)
-        matches = self._store.matches.for_candidate(batch.rating_version_id, batch.candidate_id)
         estimate = estimate_candidate_rating(
             batch.candidate_id,
             references,

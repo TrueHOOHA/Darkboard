@@ -25,14 +25,15 @@ ratings.
 Duplicates and invalid games
 ----------------------------
 Games flagged ``invalid`` are discarded before anything else.  Remaining
-records with the same ``(rating_version_id, purpose, game_kind, white_id, black_id,
-transcript_fingerprint)`` are one piece of evidence; the representative with
-the smallest ``(created_at, game_id, pair_id, outcome)`` is kept and every
-other record is reported as a duplicate (``duplicate_games`` counts dropped
-records per participating player).  ``rating_version_id=None`` is its own
-namespace for free matches.  Participants whose games are all invalid or
-unusable still appear in the result with ``rating=None`` and
-``effective_games=0``.
+records with the same ``DuplicateIdentity`` (rating version, purpose, game
+kind, ordered players and transcript fingerprint) are one piece of evidence;
+the representative with the smallest ``(created_at, game_id)`` is kept and
+every other record is reported as a duplicate (``duplicate_games`` counts
+dropped records per participating player).  ``rating_version_id=None`` is
+its own namespace for free matches.  Participants whose games are all invalid
+or unusable still appear in the result with ``rating=None`` and
+``effective_games=0``.  A batch must contain a single game kind; mixing game
+kinds is rejected with ``ValueError`` instead of jointly fitting them.
 
 Confidence intervals
 --------------------
@@ -50,15 +51,14 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from darkboard.domain import DuplicateIdentity, GameKind, MatchPurpose
+
 __all__ = [
-    "DEFAULT_GAME_KIND",
     "RatingEstimate",
     "RatingGame",
     "estimate_candidate_rating",
     "estimate_reference_ratings",
 ]
-
-DEFAULT_GAME_KIND = "chess"
 
 _ELO_SCALE = 400.0
 _LN10 = math.log(10.0)
@@ -82,9 +82,13 @@ class RatingGame:
     transcript_fingerprint: str
     invalid: bool = False
     rating_version_id: str | None = None
-    purpose: str = "free"
+    purpose: MatchPurpose = MatchPurpose.FREE
     created_at: str = ""
-    game_kind: str = DEFAULT_GAME_KIND
+    game_kind: GameKind = GameKind.CHESS
+
+    def __post_init__(self) -> None:
+        self.purpose = MatchPurpose.parse(self.purpose)
+        self.game_kind = GameKind.parse(self.game_kind)
 
 
 @dataclass
@@ -110,34 +114,31 @@ def _game_sort_key(game: RatingGame) -> tuple[str, str, str, str, str, float]:
     )
 
 
-def _duplicate_key(game: RatingGame) -> tuple[bool, str, str, str, str, str, str]:
-    version = game.rating_version_id
-    return (
-        version is not None,
-        version or "",
-        game.purpose,
-        game.game_kind,
-        game.white_id,
-        game.black_id,
-        game.transcript_fingerprint,
-    )
+def _duplicate_identity(game: RatingGame) -> DuplicateIdentity:
+    return DuplicateIdentity.of(game, game.transcript_fingerprint)
 
 
-def _representative_key(game: RatingGame) -> tuple[str, str, str, float]:
-    return (game.created_at, game.game_id, game.pair_id, float(game.outcome))
+def _representative_key(game: RatingGame) -> tuple[str, str]:
+    return (game.created_at, game.game_id)
+
+
+def _require_single_game_kind(games: Iterable[RatingGame]) -> None:
+    kinds = {GameKind.parse(game.game_kind) for game in games}
+    if len(kinds) > 1:
+        raise ValueError("cannot mix different game kinds in one rating estimate")
 
 
 def _dedupe(games: Iterable[RatingGame]) -> tuple[list[RatingGame], list[RatingGame]]:
-    grouped: dict[tuple[bool, str, str, str, str, str, str], list[RatingGame]] = defaultdict(list)
+    grouped: dict[DuplicateIdentity, list[RatingGame]] = defaultdict(list)
     for game in games:
-        grouped[_duplicate_key(game)].append(game)
+        grouped[_duplicate_identity(game)].append(game)
 
     kept: list[RatingGame] = []
     duplicates: list[RatingGame] = []
-    for key in sorted(grouped):
-        records = sorted(grouped[key], key=_representative_key)
-        kept.append(records[0])
-        duplicates.extend(records[1:])
+    for records in grouped.values():
+        ordered = sorted(records, key=_representative_key)
+        kept.append(ordered[0])
+        duplicates.extend(ordered[1:])
     return kept, duplicates
 
 
@@ -375,6 +376,7 @@ def estimate_reference_ratings(
     _validate_bootstrap_samples(bootstrap_samples)
     anchor = float(anchor)
     game_list = list(games)
+    _require_single_game_kind(game_list)
 
     participants: set[str] = set()
     for game in game_list:
@@ -513,6 +515,8 @@ def estimate_candidate_rating(
     resamples whole ``pair_id`` groups deterministically.
     """
     _validate_bootstrap_samples(bootstrap_samples)
+    game_list = list(games)
+    _require_single_game_kind(game_list)
     frozen: dict[str, float] = {}
     for player_id, value in reference_ratings.items():
         if value is None:
@@ -522,7 +526,7 @@ def estimate_candidate_rating(
             frozen[player_id] = numeric
 
     considered: list[tuple[RatingGame, str, float]] = []
-    for game in games:
+    for game in game_list:
         if game.invalid:
             continue
         if game.white_id == candidate_id:
@@ -537,18 +541,16 @@ def estimate_candidate_rating(
             continue
         considered.append((game, opponent, outcome))
 
-    grouped: dict[
-        tuple[bool, str, str, str, str, str, str], list[tuple[RatingGame, str, float]]
-    ] = defaultdict(list)
+    grouped: dict[DuplicateIdentity, list[tuple[RatingGame, str, float]]] = defaultdict(list)
     for item in considered:
-        grouped[_duplicate_key(item[0])].append(item)
+        grouped[_duplicate_identity(item[0])].append(item)
 
     kept_items: list[tuple[RatingGame, str, float]] = []
     duplicate_games = 0
-    for key in sorted(grouped):
-        records = sorted(grouped[key], key=lambda item: _representative_key(item[0]))
-        kept_items.append(records[0])
-        duplicate_games += len(records) - 1
+    for records in grouped.values():
+        ordered = sorted(records, key=lambda item: _representative_key(item[0]))
+        kept_items.append(ordered[0])
+        duplicate_games += len(ordered) - 1
 
     kept_items.sort(key=lambda item: _game_sort_key(item[0]))
     effective_games = len(kept_items)

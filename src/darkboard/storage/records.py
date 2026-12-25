@@ -4,8 +4,8 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from typing import Any, Self
 
+from darkboard.domain import GameKind, MatchPurpose
 from darkboard.match import PROTOCOL_VERSION
-from darkboard.rating import DEFAULT_GAME_KIND
 
 
 @dataclass(frozen=True)
@@ -38,9 +38,13 @@ class MatchRecord:
     fingerprint: str | None
     duplicate_of: str | None
     rating_version_id: str | None
-    purpose: str
+    purpose: MatchPurpose
     batch_id: str | None
-    game_kind: str = DEFAULT_GAME_KIND
+    game_kind: GameKind = GameKind.CHESS
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "purpose", MatchPurpose.parse(self.purpose))
+        object.__setattr__(self, "game_kind", GameKind.parse(self.game_kind))
 
 
 @dataclass(frozen=True)
@@ -50,7 +54,10 @@ class RatingVersionRecord:
     status: str
     created_at: str
     finalized_at: str | None
-    game_kind: str = DEFAULT_GAME_KIND
+    game_kind: GameKind = GameKind.CHESS
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "game_kind", GameKind.parse(self.game_kind))
 
 
 @dataclass(frozen=True)
@@ -80,22 +87,24 @@ class MatchOrigin:
     """Validated rating/version/batch namespace of a match."""
 
     rating_version_id: str | None
-    purpose: str
+    purpose: MatchPurpose
     batch_id: str | None
-    game_kind: str = DEFAULT_GAME_KIND
+    game_kind: GameKind = GameKind.CHESS
 
     def __post_init__(self) -> None:
-        if not self.game_kind or not self.game_kind.strip():
-            raise ValueError("game_kind must be a non-empty string")
-        if self.purpose == "free":
+        purpose = MatchPurpose.parse(self.purpose)
+        game_kind = GameKind.parse(self.game_kind)
+        object.__setattr__(self, "purpose", purpose)
+        object.__setattr__(self, "game_kind", game_kind)
+        if purpose is MatchPurpose.FREE:
             if self.rating_version_id is not None or self.batch_id is not None:
                 raise ValueError("free matches cannot belong to a rating version or batch")
-        elif self.purpose == "calibration":
+        elif purpose is MatchPurpose.CALIBRATION:
             if not self.rating_version_id:
                 raise ValueError("calibration matches require a rating version")
             if self.batch_id is not None:
                 raise ValueError("calibration matches cannot belong to an evaluation batch")
-        elif self.purpose == "candidate":
+        elif purpose is MatchPurpose.CANDIDATE:
             if not self.rating_version_id:
                 raise ValueError("candidate matches require a rating version")
             if not self.batch_id:
@@ -104,21 +113,23 @@ class MatchOrigin:
             raise ValueError(f"unknown match purpose: {self.purpose!r}")
 
     @classmethod
-    def free(cls, game_kind: str = DEFAULT_GAME_KIND) -> Self:
+    def free(cls, game_kind: GameKind | str = GameKind.CHESS) -> Self:
         return cls(
             rating_version_id=None,
-            purpose="free",
+            purpose=MatchPurpose.FREE,
             batch_id=None,
-            game_kind=game_kind,
+            game_kind=GameKind.parse(game_kind),
         )
 
     @classmethod
-    def calibration(cls, rating_version_id: str, game_kind: str = DEFAULT_GAME_KIND) -> Self:
+    def calibration(
+        cls, rating_version_id: str, game_kind: GameKind | str = GameKind.CHESS
+    ) -> Self:
         return cls(
             rating_version_id=rating_version_id,
-            purpose="calibration",
+            purpose=MatchPurpose.CALIBRATION,
             batch_id=None,
-            game_kind=game_kind,
+            game_kind=GameKind.parse(game_kind),
         )
 
     @classmethod
@@ -126,13 +137,13 @@ class MatchOrigin:
         cls,
         rating_version_id: str,
         batch_id: str,
-        game_kind: str = DEFAULT_GAME_KIND,
+        game_kind: GameKind | str = GameKind.CHESS,
     ) -> Self:
         return cls(
             rating_version_id=rating_version_id,
-            purpose="candidate",
+            purpose=MatchPurpose.CANDIDATE,
             batch_id=batch_id,
-            game_kind=game_kind,
+            game_kind=GameKind.parse(game_kind),
         )
 
 
@@ -143,6 +154,10 @@ def player_from_row(row: sqlite3.Row) -> PlayerRecord:
 def match_from_row(row: sqlite3.Row) -> MatchRecord:
     values = dict(row)
     return MatchRecord(**{field: values[field] for field in MatchRecord.__dataclass_fields__})
+
+
+def rating_version_from_row(row: sqlite3.Row) -> RatingVersionRecord:
+    return RatingVersionRecord(**dict(row))
 
 
 def player_config_snapshot(player: PlayerRecord) -> dict[str, Any]:
@@ -164,11 +179,11 @@ def build_match_metadata(
     return {
         "kind": "metadata",
         "protocol_version": PROTOCOL_VERSION,
-        "game_kind": match.game_kind,
+        "game_kind": match.game_kind.value,
         "match_id": match.id,
         "pair_id": match.pair_id,
         "rating_version_id": match.rating_version_id,
-        "purpose": match.purpose,
+        "purpose": match.purpose.value,
         "batch_id": match.batch_id,
         "created_at": match.created_at,
         "white": player_config_snapshot(white),

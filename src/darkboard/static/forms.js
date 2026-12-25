@@ -23,7 +23,7 @@
     const form = dialog.querySelector("form");
     const error = form.querySelector(".form-error");
     const submit = form.querySelector("button[type=submit]");
-    const buttons = typeof openers === "string" ? document.querySelectorAll(openers) : openers;
+    const buttons = document.querySelectorAll(openers);
 
     const showError = (message) => {
       error.textContent = message;

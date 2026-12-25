@@ -15,11 +15,11 @@
 <section class="metric-strip" aria-label="评价摘要">
   <div><span>当前版本</span><strong>{{ selected_version.name if selected_version else '尚未校准' }}</strong></div>
   <div><span>有效对局</span><strong>{{ effective_games }}</strong></div>
-  <div><span>评价棋种</span><strong>国际象棋</strong></div>
+  <div><span>评价棋种</span><strong>{{ selected_version.game_kind.label if selected_version else '国际象棋' }}</strong></div>
 </section>
-<p class="rating-scope-note">每个评分版本只属于一个棋种；不同棋种的 Elo 不比较、不平均。当前评分：国际象棋。</p>
+<p class="rating-scope-note">每个评分版本只属于一个棋种；不同棋种的 Elo 不比较、不平均。当前评分：{{ selected_version.game_kind.label if selected_version else '国际象棋' }}。</p>
 {% if versions %}
-<div class="version-toolbar"><label>评分版本<select id="rating-version-selector">{% for version in versions %}<option value="{{ version.id }}" {% if selected_version and version.id == selected_version.id %}selected{% endif %}>{{ version.name }} · {{ {'calibrating': '校准中', 'ready': '已冻结'}[version.status] }}</option>{% endfor %}</select></label><span id="version-status" class="dh-status" data-state="{{ 'wait' if selected_version.status == 'calibrating' else 'live' }}">{{ '正在积累评分证据' if selected_version.status == 'calibrating' else '参考分已冻结' }}</span></div>
+<div class="version-toolbar"><label>评分版本<select id="rating-version-selector">{% for version in versions %}<option value="{{ version.id }}" {% if selected_version and version.id == selected_version.id %}selected{% endif %}>{{ version.game_kind.label }} · {{ version.name }} · {{ {'calibrating': '校准中', 'ready': '已冻结'}[version.status] }}</option>{% endfor %}</select></label><span id="version-status" class="dh-status" data-state="{{ 'wait' if selected_version.status == 'calibrating' else 'live' }}">{{ '正在积累评分证据' if selected_version.status == 'calibrating' else '参考分已冻结' }}</span></div>
 {% endif %}
 <div id="rating-data" {% if rating_pending %}data-rating-running{% endif %}>
 {% if selected_version and entries %}

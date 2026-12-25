@@ -6,7 +6,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
-from darkboard.rating import DEFAULT_GAME_KIND, RatingEstimate
+from darkboard.domain import GameKind
+from darkboard.rating import RatingEstimate
 from darkboard.storage.database import Database, ensure_columns
 from darkboard.storage.records import (
     EvaluationBatchRecord,
@@ -14,6 +15,7 @@ from darkboard.storage.records import (
     PlayerRecord,
     RatingVersionRecord,
     player_from_row,
+    rating_version_from_row,
 )
 
 _RatingTable = Literal["reference_ratings", "candidate_ratings"]
@@ -25,14 +27,14 @@ class RatingStore:
 
     def migrate(self, connection: sqlite3.Connection) -> None:
         connection.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS rating_versions (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE,
                 status TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 finalized_at TEXT,
-                game_kind TEXT NOT NULL DEFAULT 'chess'
+                game_kind TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'
             )
             """
         )
@@ -92,7 +94,7 @@ class RatingStore:
         ensure_columns(
             connection,
             "rating_versions",
-            (("game_kind", "TEXT NOT NULL DEFAULT 'chess'"),),
+            (("game_kind", f"TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'"),),
         )
 
     def create_version(
@@ -100,17 +102,16 @@ class RatingStore:
         *,
         name: str,
         player_ids: Sequence[str],
-        game_kind: str = DEFAULT_GAME_KIND,
+        game_kind: GameKind | str = GameKind.CHESS,
     ) -> RatingVersionRecord:
-        if not game_kind or not game_kind.strip():
-            raise ValueError("game_kind must be a non-empty string")
+        kind = GameKind.parse(game_kind)
         version = RatingVersionRecord(
             id=uuid.uuid4().hex,
             name=name,
             status="calibrating",
             created_at=datetime.now(UTC).isoformat(),
             finalized_at=None,
-            game_kind=game_kind,
+            game_kind=kind,
         )
         with self._database.transaction() as connection:
             connection.execute(
@@ -123,7 +124,7 @@ class RatingStore:
                     version.name,
                     version.status,
                     version.created_at,
-                    version.game_kind,
+                    version.game_kind.value,
                 ),
             )
             connection.executemany(
@@ -137,14 +138,14 @@ class RatingStore:
             row = connection.execute(
                 "SELECT * FROM rating_versions WHERE id = ?", (version_id,)
             ).fetchone()
-        return RatingVersionRecord(**dict(row)) if row is not None else None
+        return rating_version_from_row(row) if row is not None else None
 
     def list_versions(self) -> list[RatingVersionRecord]:
         with self._database.read() as connection:
             rows = connection.execute(
                 "SELECT * FROM rating_versions ORDER BY created_at DESC, id DESC"
             ).fetchall()
-        return [RatingVersionRecord(**dict(row)) for row in rows]
+        return [rating_version_from_row(row) for row in rows]
 
     def reference_members(self, version_id: str) -> list[PlayerRecord]:
         with self._database.read() as connection:

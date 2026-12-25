@@ -535,6 +535,28 @@ def test_duplicates_are_scoped_to_rating_namespace_purpose_and_created_order():
     assert ordered["a"].rating > 1500.0 > ordered["b"].rating
 
 
+def test_elo_estimators_reject_mixed_game_kinds_even_when_invalid():
+    foreign_reference = game("g2", "p2", "a", "b", 0.5, invalid=True)
+    foreign_reference.game_kind = "go"  # type: ignore[assignment]
+    with pytest.raises(ValueError):
+        estimate_reference_ratings(
+            [game("g1", "p1", "a", "b", 1.0), foreign_reference],
+            bootstrap_samples=10,
+            seed=2,
+        )
+
+    foreign_candidate = game("c2", "cp2", "cand", "opp", 0.5, invalid=True)
+    foreign_candidate.game_kind = "go"  # type: ignore[assignment]
+    with pytest.raises(ValueError):
+        estimate_candidate_rating(
+            "cand",
+            {"opp": 1500.0},
+            [game("c1", "cp1", "cand", "opp", 1.0), foreign_candidate],
+            bootstrap_samples=10,
+            seed=2,
+        )
+
+
 def test_candidate_dedupes_with_the_same_namespace_and_created_order():
     references = {"opp": 1500.0}
     same_transcript = "candidate-shared"

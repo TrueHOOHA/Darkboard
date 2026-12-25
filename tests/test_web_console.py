@@ -1,6 +1,7 @@
 import contextlib
 import json
 import socket
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -282,6 +283,7 @@ def test_user_can_calibrate_a_reference_pool_from_html(page: Page, live_server: 
     expect(row_a.locator("[data-effective-games]")).to_have_text("2")
     expect(row_b.locator("[data-effective-games]")).to_have_text("2")
     expect(page.get_by_text("95% CI", exact=True)).to_have_count(2)
+    expect(page.locator("#rating-version-selector")).to_contain_text("国际象棋")
 
 
 @pytest.mark.browser
@@ -348,6 +350,7 @@ def test_console_transcript_download_carries_metadata_and_terminal_result(
     assert metadata["rating_version_id"] is None
     assert metadata["purpose"] == "free"
     assert metadata["batch_id"] is None
+    assert metadata["game_kind"] == "chess"
 
     expected_scripts = {
         "Meta White": "f2f3\ng2g4",
@@ -379,6 +382,7 @@ def test_console_transcript_download_carries_metadata_and_terminal_result(
     assert response.ok
     body = response.json()
     assert body["metadata"] == metadata
+    assert body["match"]["game_kind"] == "chess"
     assert "api_key" not in json.dumps(body).lower()
 
     stream = page.request.get(f"{live_server}/api/matches/{match_id}/stream", timeout=5000)
@@ -701,6 +705,100 @@ def test_restart_finalizes_running_candidate_batch_and_preserves_evidence(
         page.goto(f"{url2}/matches")
         expect(page.get_by_text("进行中", exact=True)).to_have_count(0)
         expect(page.get_by_text("无效", exact=True)).to_have_count(3)
+
+
+@pytest.mark.browser
+def test_legacy_sqlite_without_game_kind_columns_migrates_rows_to_chess(
+    page: Page, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "var"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(data_dir / "darkboard.db")
+    try:
+        connection.executescript(
+            """
+            CREATE TABLE players (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                temperature REAL,
+                max_tokens INTEGER NOT NULL,
+                script TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE rating_versions (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                finalized_at TEXT
+            );
+            CREATE TABLE matches (
+                id TEXT PRIMARY KEY,
+                pair_id TEXT NOT NULL,
+                white_id TEXT NOT NULL,
+                black_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                outcome TEXT,
+                reason TEXT,
+                plies INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                finished_at TEXT,
+                fingerprint TEXT,
+                duplicate_of TEXT,
+                rating_version_id TEXT,
+                purpose TEXT NOT NULL DEFAULT 'free',
+                batch_id TEXT
+            );
+            """
+        )
+        for player_id, name in (("legacy-white", "Legacy White"), ("legacy-black", "Legacy Black")):
+            connection.execute(
+                """
+                INSERT INTO players (
+                    id, name, provider, model, base_url, temperature,
+                    max_tokens, script, created_at
+                ) VALUES (?, ?, 'mock', 'scripted-v1', 'https://api.openai.com/v1',
+                          0.0, 256, 'resign', '2026-01-01T00:00:00+00:00')
+                """,
+                (player_id, name),
+            )
+        connection.execute(
+            """
+            INSERT INTO rating_versions (id, name, status, created_at, finalized_at)
+            VALUES ('legacy-version', 'legacy', 'ready',
+                    '2026-01-01T00:00:00+00:00', '2026-01-01T00:01:00+00:00')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO matches (
+                id, pair_id, white_id, black_id, status, outcome, reason, plies,
+                created_at, finished_at, fingerprint, duplicate_of,
+                rating_version_id, purpose, batch_id
+            ) VALUES (
+                'legacy-match', 'legacy-pair', 'legacy-white', 'legacy-black',
+                'completed', 'white_win', 'resignation', 0,
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:01:00+00:00',
+                'legacy-fp', NULL, 'legacy-version', 'calibration', NULL
+            )
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with app_server(data_dir) as url:
+        response = page.request.get(f"{url}/api/matches/legacy-match")
+        assert response.ok
+        body = response.json()
+        assert body["match"]["game_kind"] == "chess"
+        assert body["metadata"]["game_kind"] == "chess"
+        assert body["metadata"]["purpose"] == "calibration"
+        page.goto(url)
+        expect(page.get_by_role("heading", name="AI 盲棋综合评分")).to_be_visible()
 
 
 @pytest.mark.browser

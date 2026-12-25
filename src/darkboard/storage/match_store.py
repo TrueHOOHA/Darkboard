@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from darkboard.domain import DuplicateIdentity, GameKind, MatchPurpose
 from darkboard.match import (
     MatchEvent,
     MatchResult,
@@ -41,7 +42,7 @@ class MatchStore:
 
     def migrate(self, connection: sqlite3.Connection) -> None:
         connection.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS matches (
                 id TEXT PRIMARY KEY,
                 pair_id TEXT NOT NULL,
@@ -56,9 +57,9 @@ class MatchStore:
                 fingerprint TEXT,
                 duplicate_of TEXT,
                 rating_version_id TEXT,
-                purpose TEXT NOT NULL DEFAULT 'free',
+                purpose TEXT NOT NULL DEFAULT '{MatchPurpose.FREE.value}',
                 batch_id TEXT,
-                game_kind TEXT NOT NULL DEFAULT 'chess',
+                game_kind TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}',
                 FOREIGN KEY (white_id) REFERENCES players(id),
                 FOREIGN KEY (black_id) REFERENCES players(id)
             )
@@ -86,9 +87,9 @@ class MatchStore:
             "matches",
             (
                 ("rating_version_id", "TEXT"),
-                ("purpose", "TEXT NOT NULL DEFAULT 'free'"),
+                ("purpose", f"TEXT NOT NULL DEFAULT '{MatchPurpose.FREE.value}'"),
                 ("batch_id", "TEXT"),
-                ("game_kind", "TEXT NOT NULL DEFAULT 'chess'"),
+                ("game_kind", f"TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'"),
             ),
         )
 
@@ -230,6 +231,7 @@ class MatchStore:
         match: MatchRecord,
         fingerprint: str,
     ) -> str | None:
+        identity = DuplicateIdentity.of(match, fingerprint)
         rows = connection.execute(
             """
             SELECT id FROM matches
@@ -242,14 +244,7 @@ class MatchStore:
               AND fingerprint = ?
             ORDER BY created_at, id
             """,
-            (
-                match.rating_version_id,
-                match.purpose,
-                match.game_kind,
-                match.white_id,
-                match.black_id,
-                fingerprint,
-            ),
+            identity.sql_parameters(),
         ).fetchall()
         if not rows:
             return None
@@ -273,6 +268,19 @@ class MatchStore:
         match_id = uuid.uuid4().hex
         now = datetime.now(UTC).isoformat()
         with self._database.transaction() as connection:
+            if origin.purpose is not MatchPurpose.FREE:
+                version_row = connection.execute(
+                    "SELECT game_kind FROM rating_versions WHERE id = ?",
+                    (origin.rating_version_id,),
+                ).fetchone()
+                if version_row is None:
+                    raise ValueError("rating version does not exist")
+                version_kind = GameKind.parse(version_row["game_kind"])
+                if origin.game_kind is not version_kind:
+                    raise ValueError(
+                        f"match game kind {origin.game_kind.value!r} does not match "
+                        f"rating version game kind {version_kind.value!r}"
+                    )
             connection.execute(
                 """
                 INSERT INTO matches (
@@ -287,9 +295,9 @@ class MatchStore:
                     black_id,
                     now,
                     origin.rating_version_id,
-                    origin.purpose,
+                    origin.purpose.value,
                     origin.batch_id,
-                    origin.game_kind,
+                    origin.game_kind.value,
                 ),
             )
             self._ensure_transcript_header_locked(connection, match_id)
@@ -426,12 +434,13 @@ class MatchStore:
                     events.append(event)
         return events
 
-    def for_version(self, version_id: str, purpose: str) -> list[MatchRecord]:
+    def for_version(self, version_id: str, purpose: MatchPurpose | str) -> list[MatchRecord]:
+        resolved_purpose = MatchPurpose.parse(purpose)
         with self._database.read() as connection:
             return self._select_matches_locked(
                 connection,
                 where="m.rating_version_id = ? AND m.purpose = ?",
-                parameters=(version_id, purpose),
+                parameters=(version_id, resolved_purpose.value),
             )
 
     def for_batch(self, batch_id: str) -> list[MatchRecord]:
@@ -450,7 +459,12 @@ class MatchStore:
                     "m.rating_version_id = ? AND m.purpose = ? "
                     "AND (m.white_id = ? OR m.black_id = ?)"
                 ),
-                parameters=(version_id, "candidate", candidate_id, candidate_id),
+                parameters=(
+                    version_id,
+                    MatchPurpose.CANDIDATE.value,
+                    candidate_id,
+                    candidate_id,
+                ),
             )
 
     def effective_match_count(self, version_id: str) -> int:

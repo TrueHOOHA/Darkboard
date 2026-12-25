@@ -29,3 +29,7 @@
 - 领域枚举、MatchPurpose 与 DuplicateIdentity 有单一来源；存储迁移保持旧库兼容。
 - store.py 只保留组合根；前端版本选择显示实际棋种。
 - 历史 JSONL 不重写，新 JSONL 继续携带棋种。
+
+## 修复结果
+
+上述问题已在后续修复提交中处理：GameKind 与 MatchPurpose 成为封闭领域枚举，MatchStore 和 RatingService 校验版本棋种，公开 Elo 接口拒绝混合棋种，DuplicateIdentity 统一去重语义，store.py 只保留组合根，版本下拉显示实际棋种。新增领域、评分和旧数据库迁移回归测试；最终为 78 个测试、Ruff、格式检查与 strict mypy 全部通过。
