@@ -149,10 +149,13 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 
 - [领域术语](GLOSSARY.md)
 - [MVP 实现规格](docs/specs/0001-darkboard-mvp.md)
+- [中国象棋接入规格](docs/specs/0002-xiangqi.md)
 - [纯文字盲棋决策](docs/adr/0001-text-only-blind-ai-matches.md)
 - [版本化参考池与批量 Elo](docs/adr/0002-versioned-pool-batch-elo.md)
 - [纯 HTML 本地控制台](docs/adr/0003-html-only-local-console.md)
 - [每种棋独立评分](docs/adr/0004-independent-ratings-per-game.md)
+- [中国象棋简化重复裁决](docs/adr/0005-xiangqi-simplified-repetition-rules.md)
+- [中国象棋复用先手/后手槽位与事件字段](docs/adr/0006-reuse-chess-side-and-event-slots-for-xiangqi.md)
 - [第三方界面来源](THIRD_PARTY_NOTICES.md)
 
 ## 后续方向
