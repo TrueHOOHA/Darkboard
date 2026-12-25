@@ -1,0 +1,23 @@
+# Harness-provided skills are local environment, not project source.
+.agents/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Local configuration and runtime evidence
+.env
+var/
+
+# Browser and test artifacts
+playwright-report/
+test-results/

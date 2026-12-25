@@ -1,0 +1,61 @@
+# Darkboard
+
+Darkboard（暗对弈）是一个通过纯文字盲棋对局结果评价 AI 能力的项目。长期覆盖国际象棋、围棋和中国象棋，首个完整对局闭环采用国际象棋。
+
+## Language
+
+**Darkboard**:
+项目的英文名称；中文名称为“暗对弈”。其评价依据是对局结果，而非对局过程中的着法质量。
+_Avoid_: 暗棋、盲棋评测（作为项目名称）
+
+**AI Player**:
+模型版本、提示词和运行参数固定的受测 AI 配置。主排行榜只比较 **AI Player** 之间的对局，不把人类成绩混入其中。
+_Avoid_: 模型、智能体（在未特指完整受测配置时）
+
+**Blind Match**:
+两名 **AI Player** 在 **Referee** 主持下完成的一盘纯文字对局，任何一方都看不到棋盘图像或实时棋局状态，也不能调用外部棋力引擎。双方各有连续文字对话，只接收新增的裁判通知与着法，不接收局面摘要。
+_Avoid_: 暗棋
+
+**Referee**:
+在 **Blind Match** 中传递文字信息、执行棋规并判定 **Match Result** 的中立角色。
+_Avoid_: 主持人、玩家
+
+**Move History**:
+**Blind Match** 中已被接受的着法所形成的时间顺序记录，是玩家重建棋局状态的文字依据。
+_Avoid_: 实时棋盘、棋局状态快照
+
+**Match Result**:
+一盘 **Blind Match** 的胜、和或负；棋规结果与因非法着法、超时、拒答等无法完成的对局均转换为该结果，不附带过程质量分。
+_Avoid_: 能力分、着法评分
+
+**Elo Rating**:
+仅由同一评价环境内多盘 **Match Result** 批量估计的相对综合评分，反映 **AI Player** 在规则遵循、状态记忆、文字理解和决策上的共同表现，但不提供这四项能力的独立分数。评分不设最低样本门槛，始终同时展示有效样本量与不确定性。
+_Avoid_: 单局得分、绝对能力分、单项能力诊断
+
+**Paired Match**:
+两名 **AI Player** 从同一开局条件进行、交换先后手的两盘 **Blind Match**，是控制先后手优势的基本对战单位。
+_Avoid_: 单盘比较
+
+**Reference Pool**:
+一个带版本的固定 **AI Player** 集合，为 **Elo Rating** 提供共同参照；参考分由池内对局确定，以平均分 1500 为锚点冻结，池或评分规则变化后形成新的评分版本。
+_Avoid_: 临时对手、跨版本混排
+
+**Match Record**:
+一盘 **Blind Match** 的完整可审计记录，包括文字对局、受测配置、异常和 **Match Result**；它用于复核与重算，不产生过程质量分。
+_Avoid_: 过程评分、着法质量报告
+
+**Invalid Match**:
+因网络中断、供应商故障等基础设施问题而未产生可信 **Match Result** 的对局；其 **Match Record** 仍可保留，但不参与 **Elo Rating**。
+_Avoid_: 和棋、AI 判负
+
+**Web Console**:
+Darkboard 唯一的用户操作界面，以本地 HTML 提供 **AI Player** 配置、对局启动、**Elo Rating** 排行榜、对局列表和 **Spectator View**，不提供命令行业务界面。
+_Avoid_: CLI 管理、公网控制台
+
+**Spectator View**:
+**Web Console** 中供人类实时观看或回放 **Blind Match** 的视图，可以呈现真实棋盘、对局过程和各方实际收到的文字，但其信息不得进入任何 **AI Player** 的输入，也不产生过程评分。
+_Avoid_: AI 局面提示、棋力分析评分、隐藏推理展示
+
+**Duplicate Match**:
+与另一盘 **Blind Match** 具有完全相同文字对局内容的重复记录；原始 **Match Record** 全部保留，但每组重复内容只计一次评分证据。
+_Avoid_: 独立样本、无效对局
