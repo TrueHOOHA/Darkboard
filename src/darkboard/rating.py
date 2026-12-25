@@ -25,7 +25,7 @@ ratings.
 Duplicates and invalid games
 ----------------------------
 Games flagged ``invalid`` are discarded before anything else.  Remaining
-records with the same ``(rating_version_id, purpose, white_id, black_id,
+records with the same ``(rating_version_id, purpose, game_kind, white_id, black_id,
 transcript_fingerprint)`` are one piece of evidence; the representative with
 the smallest ``(created_at, game_id, pair_id, outcome)`` is kept and every
 other record is reported as a duplicate (``duplicate_games`` counts dropped
@@ -51,11 +51,14 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 __all__ = [
+    "DEFAULT_GAME_KIND",
     "RatingEstimate",
     "RatingGame",
     "estimate_candidate_rating",
     "estimate_reference_ratings",
 ]
+
+DEFAULT_GAME_KIND = "chess"
 
 _ELO_SCALE = 400.0
 _LN10 = math.log(10.0)
@@ -81,6 +84,7 @@ class RatingGame:
     rating_version_id: str | None = None
     purpose: str = "free"
     created_at: str = ""
+    game_kind: str = DEFAULT_GAME_KIND
 
 
 @dataclass
@@ -106,12 +110,13 @@ def _game_sort_key(game: RatingGame) -> tuple[str, str, str, str, str, float]:
     )
 
 
-def _duplicate_key(game: RatingGame) -> tuple[bool, str, str, str, str, str]:
+def _duplicate_key(game: RatingGame) -> tuple[bool, str, str, str, str, str, str]:
     version = game.rating_version_id
     return (
         version is not None,
         version or "",
         game.purpose,
+        game.game_kind,
         game.white_id,
         game.black_id,
         game.transcript_fingerprint,
@@ -123,7 +128,7 @@ def _representative_key(game: RatingGame) -> tuple[str, str, str, float]:
 
 
 def _dedupe(games: Iterable[RatingGame]) -> tuple[list[RatingGame], list[RatingGame]]:
-    grouped: dict[tuple[bool, str, str, str, str, str], list[RatingGame]] = defaultdict(list)
+    grouped: dict[tuple[bool, str, str, str, str, str, str], list[RatingGame]] = defaultdict(list)
     for game in games:
         grouped[_duplicate_key(game)].append(game)
 
@@ -532,9 +537,9 @@ def estimate_candidate_rating(
             continue
         considered.append((game, opponent, outcome))
 
-    grouped: dict[tuple[bool, str, str, str, str, str], list[tuple[RatingGame, str, float]]] = (
-        defaultdict(list)
-    )
+    grouped: dict[
+        tuple[bool, str, str, str, str, str, str], list[tuple[RatingGame, str, float]]
+    ] = defaultdict(list)
     for item in considered:
         grouped[_duplicate_key(item[0])].append(item)
 

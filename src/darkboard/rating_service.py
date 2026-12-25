@@ -41,6 +41,7 @@ def rating_games(matches: list[MatchRecord]) -> list[RatingGame]:
                 rating_version_id=match.rating_version_id,
                 purpose=match.purpose,
                 created_at=match.created_at,
+                game_kind=match.game_kind,
             )
         )
     return games
@@ -51,10 +52,10 @@ class RatingService:
         self._store = store
 
     def finalize_calibration(self, version_id: str) -> None:
-        version = self._store.get_rating_version(version_id)
+        version = self._store.ratings.get_version(version_id)
         if version is None or version.status != "calibrating":
             return
-        matches = self._store.matches_for_version(version_id, "calibration")
+        matches = self._store.matches.for_version(version_id, "calibration")
         if any(match.status == "running" for match in matches):
             return
         estimates = estimate_reference_ratings(rating_games(matches))
@@ -68,29 +69,29 @@ class RatingService:
                     effective_games=0,
                     duplicate_games=0,
                 )
-                for member in self._store.reference_members(version_id)
+                for member in self._store.ratings.reference_members(version_id)
             }
-        self._store.save_reference_ratings(version_id, estimates)
+        self._store.ratings.save_reference_ratings(version_id, estimates)
 
     def finalize_evaluation(self, batch_id: str) -> None:
-        batch = self._store.get_evaluation_batch(batch_id)
+        batch = self._store.ratings.get_batch(batch_id)
         if batch is None or batch.status != "running":
             return
-        batch_matches = self._store.matches_for_batch(batch_id)
+        batch_matches = self._store.matches.for_batch(batch_id)
         if any(match.status == "running" for match in batch_matches):
             return
-        references = self._store.reference_rating_map(batch.rating_version_id)
-        matches = self._store.matches_for_candidate(batch.rating_version_id, batch.candidate_id)
+        references = self._store.ratings.reference_rating_map(batch.rating_version_id)
+        matches = self._store.matches.for_candidate(batch.rating_version_id, batch.candidate_id)
         estimate = estimate_candidate_rating(
             batch.candidate_id,
             references,
             rating_games(matches),
         )
-        self._store.save_candidate_rating(batch_id, estimate)
+        self._store.ratings.save_candidate_rating(batch_id, estimate)
 
     def finalize_pending(self) -> None:
-        for version in self._store.list_rating_versions():
+        for version in self._store.ratings.list_versions():
             if version.status == "calibrating":
                 self.finalize_calibration(version.id)
-        for batch in self._store.list_running_evaluation_batches():
+        for batch in self._store.ratings.list_running_batches():
             self.finalize_evaluation(batch.id)

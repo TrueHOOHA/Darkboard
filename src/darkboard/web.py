@@ -82,24 +82,26 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def leaderboard(request: Request) -> HTMLResponse:
-        players = store.list_players()
-        versions = store.list_rating_versions()
+        players = store.players.list_all()
+        versions = store.ratings.list_versions()
         requested_version = request.query_params.get("version")
-        selected = store.get_rating_version(requested_version) if requested_version else None
+        selected = store.ratings.get_version(requested_version) if requested_version else None
         if selected is None and versions:
             selected = versions[0]
-        entries = store.leaderboard(selected.id) if selected is not None else []
+        entries = store.ratings.leaderboard(selected.id) if selected is not None else []
         reference_ids = (
-            {player.id for player in store.reference_members(selected.id)}
+            {player.id for player in store.ratings.reference_members(selected.id)}
             if selected is not None
             else set()
         )
         has_reference_ratings = bool(
             selected is not None
             and selected.status == "ready"
-            and store.reference_rating_map(selected.id)
+            and store.ratings.reference_rating_map(selected.id)
         )
-        effective_games = store.effective_match_count(selected.id) if selected is not None else 0
+        effective_games = (
+            store.matches.effective_match_count(selected.id) if selected is not None else 0
+        )
         return TEMPLATES.TemplateResponse(
             request=request,
             name="index.html",
@@ -110,7 +112,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                 "selected_version": selected,
                 "entries": entries,
                 "effective_games": effective_games,
-                "rating_pending": store.has_pending_rating_work(),
+                "rating_pending": store.ratings.has_pending_work(),
                 "has_reference_ratings": has_reference_ratings,
                 "configured_key_ids": set(api_keys),
                 "candidates": [player for player in players if player.id not in reference_ids],
@@ -124,14 +126,14 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             name="matches.html",
             context={
                 "active": "matches",
-                "players": store.list_players(),
-                "matches": store.list_matches(),
+                "players": store.players.list_all(),
+                "matches": store.matches.list_all(),
             },
         )
 
     @app.get("/matches/{match_id}", response_class=HTMLResponse)
     async def match_detail(request: Request, match_id: str) -> HTMLResponse:
-        match = store.get_match(match_id)
+        match = store.matches.get(match_id)
         if match is None:
             raise HTTPException(status_code=404, detail="对局不存在。")
         return TEMPLATES.TemplateResponse(
@@ -142,9 +144,9 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.get("/matches/{match_id}/transcript", response_class=FileResponse)
     async def download_transcript(match_id: str) -> FileResponse:
-        if store.get_match(match_id) is None:
+        if store.matches.get(match_id) is None:
             raise HTTPException(status_code=404, detail="对局不存在。")
-        path = store.transcript_file(match_id)
+        path = store.matches.transcript_file(match_id)
         if path is None:
             raise HTTPException(status_code=404, detail="对局尚无文字记录。")
         return FileResponse(
@@ -165,7 +167,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             if not payload.base_url.startswith(("http://", "https://")):
                 raise HTTPException(status_code=422, detail="接口地址必须是 HTTP(S) URL。")
         try:
-            player = store.create_player(
+            player = store.players.create(
                 name=name,
                 provider=payload.provider,
                 model=model,
@@ -182,7 +184,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.put("/api/players/{player_id}/api-key")
     async def set_player_api_key(player_id: str, payload: ApiKeyRequest) -> dict[str, object]:
-        player = store.get_player(player_id)
+        player = store.players.get(player_id)
         if player is None:
             raise HTTPException(status_code=404, detail="AI Player 不存在。")
         if player.provider != "openai_compatible":
@@ -197,8 +199,8 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.post("/api/matches", status_code=202)
     async def start_match(payload: MatchRequest) -> dict[str, object]:
-        white = store.get_player(payload.white_id)
-        black = store.get_player(payload.black_id)
+        white = store.players.get(payload.white_id)
+        black = store.players.get(payload.black_id)
         if white is None or black is None:
             raise HTTPException(status_code=404, detail="AI Player 不存在。")
         require_api_keys([white, black])
@@ -213,7 +215,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             raise HTTPException(status_code=422, detail="参考池至少需要两名不同 AI。")
         players: list[PlayerRecord] = []
         for player_id in player_ids:
-            player = store.get_player(player_id)
+            player = store.players.get(player_id)
             if player is None:
                 raise HTTPException(status_code=404, detail="参考池包含不存在的 AI Player。")
             players.append(player)
@@ -226,13 +228,13 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.post("/api/evaluations", status_code=202)
     async def evaluate_candidate(payload: EvaluationRequest) -> dict[str, object]:
-        version = store.get_rating_version(payload.rating_version_id)
+        version = store.ratings.get_version(payload.rating_version_id)
         if version is None or version.status != "ready":
             raise HTTPException(status_code=409, detail="请先完成参考池校准。")
-        candidate = store.get_player(payload.candidate_id)
+        candidate = store.players.get(payload.candidate_id)
         if candidate is None:
             raise HTTPException(status_code=404, detail="候选 AI Player 不存在。")
-        references = store.reference_rating_map(payload.rating_version_id)
+        references = store.ratings.reference_rating_map(payload.rating_version_id)
         if not references:
             raise HTTPException(
                 status_code=409,
@@ -240,7 +242,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             )
         reference_players: list[PlayerRecord] = []
         for reference_id in references:
-            reference = store.get_player(reference_id)
+            reference = store.players.get(reference_id)
             if reference is None:
                 raise HTTPException(status_code=404, detail="参考 AI Player 不存在。")
             reference_players.append(reference)
@@ -257,37 +259,37 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
     @app.get("/api/matches/{match_id}")
     async def read_match(match_id: str) -> dict[str, object]:
-        match = store.get_match(match_id)
+        match = store.matches.get(match_id)
         if match is None:
             raise HTTPException(status_code=404, detail="对局不存在。")
         return {
             "match": public_match(match),
-            "metadata": store.match_metadata(match),
-            "events": [asdict(event) for event in store.list_events(match_id)],
+            "metadata": store.matches.metadata(match),
+            "events": [asdict(event) for event in store.matches.list_events(match_id)],
         }
 
     @app.get("/api/matches/{match_id}/stream")
     async def stream_match(match_id: str) -> StreamingResponse:
-        if store.get_match(match_id) is None:
+        if store.matches.get(match_id) is None:
             raise HTTPException(status_code=404, detail="对局不存在。")
 
         async def events() -> AsyncIterator[str]:
             queue = runner.subscribe(match_id)
             last_sequence = 0
             try:
-                for event in store.list_events(match_id):
+                for event in store.matches.list_events(match_id):
                     last_sequence = event.sequence
                     yield f"id: {event.sequence}\ndata: {json.dumps(asdict(event))}\n\n"
                     if event.kind == "status":
                         return
-                current = store.get_match(match_id)
+                current = store.matches.get(match_id)
                 if current is None or current.status != "running":
                     return
                 while True:
                     try:
                         event = await asyncio.wait_for(queue.get(), timeout=15)
                     except TimeoutError:
-                        current = store.get_match(match_id)
+                        current = store.matches.get(match_id)
                         if current is None or current.status != "running":
                             return
                         yield ": keepalive\n\n"

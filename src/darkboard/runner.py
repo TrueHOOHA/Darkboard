@@ -10,7 +10,9 @@ from darkboard.openai_player import OpenAICompatiblePlayer
 from darkboard.players import AIPlayer, InfrastructureError
 from darkboard.rating_service import RatingService
 from darkboard.store import (
+    DEFAULT_GAME_KIND,
     EvaluationBatchRecord,
+    MatchOrigin,
     MatchRecord,
     PlayerRecord,
     RatingVersionRecord,
@@ -31,67 +33,76 @@ class MatchRunner:
         *,
         white_id: str,
         black_id: str,
-        rating_version_id: str | None = None,
-        purpose: str = "free",
-        batch_id: str | None = None,
+        origin: MatchOrigin | None = None,
     ) -> list[MatchRecord]:
+        resolved_origin = origin if origin is not None else MatchOrigin.free()
         pair_id = uuid.uuid4().hex
         records = [
-            self._store.create_match(
+            self._store.matches.create(
                 pair_id=pair_id,
                 white_id=white_id,
                 black_id=black_id,
-                rating_version_id=rating_version_id,
-                purpose=purpose,
-                batch_id=batch_id,
+                origin=resolved_origin,
             ),
-            self._store.create_match(
+            self._store.matches.create(
                 pair_id=pair_id,
                 white_id=black_id,
                 black_id=white_id,
-                rating_version_id=rating_version_id,
-                purpose=purpose,
-                batch_id=batch_id,
+                origin=resolved_origin,
             ),
         ]
         for record in records:
             self._tasks[record.id] = asyncio.create_task(self._run(record))
         return records
 
-    def start_calibration(self, *, name: str, player_ids: list[str]) -> RatingVersionRecord:
+    def start_calibration(
+        self,
+        *,
+        name: str,
+        player_ids: list[str],
+        game_kind: str = DEFAULT_GAME_KIND,
+    ) -> RatingVersionRecord:
         if len(set(player_ids)) < 2:
             raise ValueError("A reference pool needs at least two distinct AI Players.")
-        version = self._store.create_rating_version(name=name, player_ids=player_ids)
-        members = self._store.reference_members(version.id)
+        version = self._store.ratings.create_version(
+            name=name, player_ids=player_ids, game_kind=game_kind
+        )
+        members = self._store.ratings.reference_members(version.id)
+        origin = MatchOrigin.calibration(version.id, game_kind=version.game_kind)
         for white, black in combinations(members, 2):
             self.start_pair(
                 white_id=white.id,
                 black_id=black.id,
-                rating_version_id=version.id,
-                purpose="calibration",
+                origin=origin,
             )
         return version
 
     def start_evaluation(
         self, *, rating_version_id: str, candidate_id: str, pairs_per_reference: int
     ) -> EvaluationBatchRecord:
-        references = self._store.reference_rating_map(rating_version_id)
+        references = self._store.ratings.reference_rating_map(rating_version_id)
         if not references:
             raise ValueError("The rating version has no calibrated reference ratings.")
         if pairs_per_reference < 1:
             raise ValueError("pairs_per_reference must be positive")
-        batch = self._store.create_evaluation_batch(
+        version = self._store.ratings.get_version(rating_version_id)
+        if version is None:
+            raise ValueError("The rating version does not exist.")
+        batch = self._store.ratings.create_batch(
             rating_version_id=rating_version_id,
             candidate_id=candidate_id,
+        )
+        origin = MatchOrigin.candidate(
+            rating_version_id,
+            batch.id,
+            game_kind=version.game_kind,
         )
         for reference_id in references:
             for _ in range(pairs_per_reference):
                 self.start_pair(
                     white_id=candidate_id,
                     black_id=reference_id,
-                    rating_version_id=rating_version_id,
-                    purpose="candidate",
-                    batch_id=batch.id,
+                    origin=origin,
                 )
         return batch
 
@@ -143,7 +154,7 @@ class MatchRunner:
                 self._subscribers.pop(match_id, None)
 
     def recover_interrupted(self) -> None:
-        self._store.invalidate_interrupted_matches()
+        self._store.matches.invalidate_interrupted()
         self._ratings.finalize_pending()
 
     async def _run(self, record: MatchRecord) -> None:
@@ -152,7 +163,7 @@ class MatchRunner:
 
         def on_event(event: MatchEvent) -> None:
             nonlocal final_event
-            self._store.append_event(record.id, event)
+            self._store.matches.append_event(record.id, event)
             if event.kind == "status":
                 final_event = event
             else:
@@ -163,16 +174,16 @@ class MatchRunner:
             black = self._build_player(self._require_player(record.black_id))
             players.extend([white, black])
             result = await MatchService(white=white, black=black, on_event=on_event).run()
-            self._store.finish_match(record.id, result, self._fingerprint(result.events))
+            self._store.matches.finish(record.id, result, self._fingerprint(result.events))
             if final_event is not None:
                 self._publish(record.id, final_event)
         except asyncio.CancelledError:
-            event = self._store.invalidate_match(record.id)
+            event = self._store.matches.invalidate(record.id)
             if event is not None:
                 self._publish(record.id, event)
             raise
         except Exception:
-            event = self._store.invalidate_match(record.id)
+            event = self._store.matches.invalidate(record.id)
             if event is not None:
                 self._publish(record.id, event)
         finally:
@@ -191,7 +202,7 @@ class MatchRunner:
                     self._tasks.pop(record.id, None)
 
     def _require_player(self, player_id: str) -> PlayerRecord:
-        player = self._store.get_player(player_id)
+        player = self._store.players.get(player_id)
         if player is None:
             raise InfrastructureError("AI Player no longer exists.")
         return player
