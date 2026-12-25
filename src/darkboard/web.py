@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
 from darkboard.domain import GameKind
-from darkboard.game_rules import create_rules
+from darkboard.game_rules import GAME_SPECS, game_spec
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import (
     MatchOrigin,
@@ -27,7 +27,8 @@ from darkboard.store import Store
 
 PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
-MATRIX_GAME_KINDS = (GameKind.CHESS, GameKind.XIANGQI)
+TEMPLATES.env.globals["game_spec"] = game_spec
+MATRIX_GAME_KINDS = tuple(GAME_SPECS)
 
 
 class PlayerRequest(BaseModel):
@@ -120,12 +121,13 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
 
         columns: list[dict[str, Any]] = []
         for kind in MATRIX_GAME_KINDS:
+            spec = game_spec(kind)
             version = selected_version(kind)
             entries_list = store.ratings.leaderboard(version.id) if version is not None else []
             columns.append(
                 {
                     "kind": kind,
-                    "label": kind.label,
+                    "label": spec.label,
                     "version": version,
                     "versions": versions_by_kind[kind],
                     "entries": {entry.player_id: entry for entry in entries_list},
@@ -168,7 +170,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             evaluation_versions.append(
                 {
                     "id": version.id,
-                    "label": f"{version.game_kind.label} · {version.name}",
+                    "label": f"{game_spec(version.game_kind).label} · {version.name}",
                     "candidates": [
                         {"id": player.id, "name": player.name}
                         for player in players
@@ -247,7 +249,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             context={
                 "active": "matches",
                 "match": match,
-                "initial_fen": create_rules(match.game_kind).initial_fen,
+                "initial_fen": game_spec(match.game_kind).initial_fen,
             },
         )
 

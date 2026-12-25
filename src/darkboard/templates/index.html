@@ -135,7 +135,7 @@
 <dialog id="calibration-dialog" class="dialog small-dialog" aria-label="校准 Reference Pool">
   <form id="calibration-form"><header class="dialog-header"><div><p class="eyebrow">VERSIONED REFERENCE POOL</p><h2>校准 Reference Pool</h2></div><button class="icon-button" type="button" data-close-calibration aria-label="关闭">×</button></header>
     <p class="dialog-description">所选 AI 两两进行交换先后手的对局。全部结束后批量估计 Elo，以平均分 1500 为锚点冻结；每个版本只属于所选棋种。</p>
-    <label class="standalone-field">棋种<select name="game_kind">{% for kind in game_kinds %}<option value="{{ kind.value }}">{{ kind.label }}</option>{% endfor %}</select></label>
+    <label class="standalone-field">棋种<select name="game_kind">{% for kind in game_kinds %}{% set spec = game_spec(kind) %}<option value="{{ kind.value }}">{{ spec.label }}</option>{% endfor %}</select></label>
     <label class="standalone-field">版本名称<input name="name" required maxlength="80" value="v1"></label>
     <fieldset class="pool-selector"><legend>参考 AI</legend>{% for player in players %}<label><input type="checkbox" name="player_ids" value="{{ player.id }}" aria-label="{{ player.name }}"><span>{{ player.name }}</span><small>{{ player.model }}</small></label>{% endfor %}</fieldset>
     <p class="form-error" role="alert" hidden></p><footer class="dialog-actions"><button class="secondary-button" type="button" data-close-calibration>取消</button><button class="primary-button" type="submit">开始校准</button></footer>

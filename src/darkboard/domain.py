@@ -22,52 +22,6 @@ class GameKind(StrEnum):
     CHESS = "chess"
     XIANGQI = "xiangqi"
 
-    @property
-    def label(self) -> str:
-        if self is GameKind.CHESS:
-            return "国际象棋"
-        return "中国象棋"
-
-    @property
-    def first_side_label(self) -> str:
-        return "白方" if self is GameKind.CHESS else "红方"
-
-    @property
-    def second_side_label(self) -> str:
-        return "黑方"
-
-    @property
-    def first_side_name(self) -> str:
-        return "White" if self is GameKind.CHESS else "Red"
-
-    @property
-    def second_side_name(self) -> str:
-        return "Black"
-
-    def side_label(self, actor: str) -> str:
-        if actor == "white":
-            return self.first_side_label
-        if actor == "black":
-            return self.second_side_label
-        raise ValueError(f"unknown side actor: {actor!r}")
-
-    def side_name(self, actor: str) -> str:
-        if actor == "white":
-            return self.first_side_name
-        if actor == "black":
-            return self.second_side_name
-        raise ValueError(f"unknown side actor: {actor!r}")
-
-    def outcome_label(self, outcome: Outcome | str | None) -> str:
-        value = outcome.value if isinstance(outcome, Outcome) else outcome
-        if value == Outcome.WHITE_WIN.value:
-            return f"{self.first_side_label}胜"
-        if value == Outcome.BLACK_WIN.value:
-            return f"{self.second_side_label}胜"
-        if value == Outcome.DRAW.value:
-            return "和棋"
-        return "—"
-
     @classmethod
     def parse(cls, value: GameKind | str) -> GameKind:
         if isinstance(value, cls):

@@ -11,9 +11,10 @@ from darkboard.domain import (
 from darkboard.game_rules import (
     CHESS_PROTOCOL_VERSION,
     CHESS_SYSTEM_PROMPT,
+    GameKindSpec,
     GameRules,
     InvalidMoveError,
-    create_rules,
+    game_spec,
 )
 from darkboard.players import AIPlayer, InfrastructureError, Message
 
@@ -68,11 +69,12 @@ class MatchService:
         timeout_seconds: float = 120,
         on_event: Callable[[MatchEvent], None] | None = None,
     ) -> None:
-        self._rules: GameRules = create_rules(GameKind.parse(game_kind))
+        self._spec: GameKindSpec = game_spec(game_kind)
+        self._rules: GameRules = self._spec.rules_factory()
         self._players = {"white": white, "black": black}
         self._messages = {
-            "white": [Message("system", self._rules.system_prompt)],
-            "black": [Message("system", self._rules.system_prompt)],
+            "white": [Message("system", self._spec.system_prompt)],
+            "black": [Message("system", self._spec.system_prompt)],
         }
         self._introduced_sides: set[str] = set()
         self._max_plies = max_plies
@@ -131,12 +133,12 @@ class MatchService:
         return self._result(outcome, reason)
 
     async def run(self) -> MatchResult:
-        self._record("message", "white", self._rules.system_prompt, role="system")
-        self._record("message", "black", self._rules.system_prompt, role="system")
+        self._record("message", "white", self._spec.system_prompt, role="system")
+        self._record("message", "black", self._spec.system_prompt, role="system")
         self._record_message(
             "white",
             "user",
-            self._rules.first_user_message("white"),
+            self._spec.first_user_message("white"),
         )
         self._introduced_sides.add("white")
         while True:
@@ -191,7 +193,7 @@ class MatchService:
             self._record_message(
                 opponent,
                 "user",
-                self._rules.opponent_move_message(
+                self._spec.opponent_move_message(
                     opponent,
                     applied.move_text,
                     introduce=introduce,

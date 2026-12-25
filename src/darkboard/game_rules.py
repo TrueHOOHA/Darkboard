@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -15,6 +16,7 @@ Reply with exactly one coordinate move such as e2e4 or e7e8q, or resign.
 Do not use code fences, explanations, or any other text."""
 
 CHESS_PROTOCOL_VERSION = "darkboard-blind-chess-v1"
+CHESS_INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
 XIANGQI_SYSTEM_PROMPT = """You are playing blind xiangqi (Chinese chess) through a text referee.
 The game starts from the standard initial position. Red moves first. You never receive a board,
@@ -23,6 +25,7 @@ Reply with exactly one coordinate move such as h2e2 or b0c2, or resign.
 Do not use code fences, explanations, or any other text."""
 
 XIANGQI_PROTOCOL_VERSION = "darkboard-blind-xiangqi-v1"
+XIANGQI_INITIAL_FEN = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
 
 _CHESS_COORDINATE = re.compile(r"[a-h][1-8][a-h][1-8][nbrq]?")
 
@@ -45,9 +48,7 @@ class Adjudication:
 
 
 class GameRules(Protocol):
-    game_kind: GameKind
-    protocol_version: str
-    system_prompt: str
+    """Stateful rules engine for one in-progress match."""
 
     @property
     def plies(self) -> int: ...
@@ -55,26 +56,69 @@ class GameRules(Protocol):
     @property
     def to_move(self) -> str: ...
 
-    @property
-    def initial_fen(self) -> str: ...
-
-    def first_user_message(self, actor: str) -> str: ...
-
-    def opponent_move_message(self, actor: str, move_text: str, *, introduce: bool) -> str: ...
-
     def apply_move(self, command: str) -> AppliedMove: ...
 
     def automatic_result(self) -> Adjudication | None: ...
 
 
+@dataclass(frozen=True)
+class GameKindSpec:
+    """Static contract for one Game Kind: presentation, protocol, messages and rules factory."""
+
+    kind: GameKind
+    label: str
+    first_side_label: str
+    second_side_label: str
+    first_side_name: str
+    second_side_name: str
+    protocol_version: str
+    system_prompt: str
+    initial_fen: str
+    initial_notice: str
+    introduce_second_mover: bool
+    rules_factory: Callable[[], GameRules]
+
+    def side_label(self, actor: str) -> str:
+        if actor == "white":
+            return self.first_side_label
+        if actor == "black":
+            return self.second_side_label
+        raise ValueError(f"unknown side actor: {actor!r}")
+
+    def side_name(self, actor: str) -> str:
+        if actor == "white":
+            return self.first_side_name
+        if actor == "black":
+            return self.second_side_name
+        raise ValueError(f"unknown side actor: {actor!r}")
+
+    def outcome_label(self, outcome: Outcome | str | None) -> str:
+        value = outcome.value if isinstance(outcome, Outcome) else outcome
+        if value == Outcome.WHITE_WIN.value:
+            return f"{self.first_side_label}胜"
+        if value == Outcome.BLACK_WIN.value:
+            return f"{self.second_side_label}胜"
+        if value == Outcome.DRAW.value:
+            return "和棋"
+        return "—"
+
+    def first_user_message(self, actor: str) -> str:
+        return f"You are {self.side_name(actor)}. {self.initial_notice} Submit your first move."
+
+    def opponent_move_message(self, actor: str, move_text: str, *, introduce: bool) -> str:
+        if self.introduce_second_mover and introduce and actor == "black":
+            return (
+                f"You are {self.side_name(actor)}. "
+                f"Opponent move: {move_text}. Submit your next move."
+            )
+        return f"Opponent move: {move_text}. Submit your next move."
+
+
 class ChessRules:
-    game_kind = GameKind.CHESS
-    protocol_version = CHESS_PROTOCOL_VERSION
-    system_prompt = CHESS_SYSTEM_PROMPT
+    """Stateful international chess rules backed by python-chess."""
 
     def __init__(self) -> None:
         self._board = chess.Board()
-        self._initial_fen = self._board.fen()
 
     @property
     def plies(self) -> int:
@@ -83,17 +127,6 @@ class ChessRules:
     @property
     def to_move(self) -> str:
         return "white" if self._board.turn else "black"
-
-    @property
-    def initial_fen(self) -> str:
-        return self._initial_fen
-
-    def first_user_message(self, actor: str) -> str:
-        side = self.game_kind.side_name(actor)
-        return f"You are {side}. The game is ready. Submit your first move."
-
-    def opponent_move_message(self, actor: str, move_text: str, *, introduce: bool) -> str:
-        return f"Opponent move: {move_text}. Submit your next move."
 
     def apply_move(self, command: str) -> AppliedMove:
         try:
@@ -130,14 +163,51 @@ class ChessRules:
         return Adjudication(Outcome.DRAW, reason)
 
 
-def create_rules(game_kind: GameKind | str) -> GameRules:
-    kind = GameKind.parse(game_kind)
-    if kind is GameKind.CHESS:
-        return ChessRules()
-    from darkboard.xiangqi import XiangqiRules
+def _create_xiangqi_rules() -> GameRules:
+    from darkboard.xiangqi import XiangqiPosition
 
-    return XiangqiRules()
+    return XiangqiPosition()
 
 
-def protocol_version_for(game_kind: GameKind | str) -> str:
-    return create_rules(game_kind).protocol_version
+CHESS_SPEC = GameKindSpec(
+    kind=GameKind.CHESS,
+    label="国际象棋",
+    first_side_label="白方",
+    second_side_label="黑方",
+    first_side_name="White",
+    second_side_name="Black",
+    protocol_version=CHESS_PROTOCOL_VERSION,
+    system_prompt=CHESS_SYSTEM_PROMPT,
+    initial_fen=CHESS_INITIAL_FEN,
+    initial_notice="The game is ready.",
+    introduce_second_mover=False,
+    rules_factory=ChessRules,
+)
+
+XIANGQI_SPEC = GameKindSpec(
+    kind=GameKind.XIANGQI,
+    label="中国象棋",
+    first_side_label="红方",
+    second_side_label="黑方",
+    first_side_name="Red",
+    second_side_name="Black",
+    protocol_version=XIANGQI_PROTOCOL_VERSION,
+    system_prompt=XIANGQI_SYSTEM_PROMPT,
+    initial_fen=XIANGQI_INITIAL_FEN,
+    initial_notice="Red moves first.",
+    introduce_second_mover=True,
+    rules_factory=_create_xiangqi_rules,
+)
+
+GAME_SPECS: dict[GameKind, GameKindSpec] = {
+    GameKind.CHESS: CHESS_SPEC,
+    GameKind.XIANGQI: XIANGQI_SPEC,
+}
+
+
+def game_spec(value: GameKind | str) -> GameKindSpec:
+    return GAME_SPECS[GameKind.parse(value)]
+
+
+def create_rules(value: GameKind | str) -> GameRules:
+    return game_spec(value).rules_factory()

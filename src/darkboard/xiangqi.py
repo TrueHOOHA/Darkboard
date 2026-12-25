@@ -2,16 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from darkboard.domain import GameKind, Outcome, TerminationReason
+from darkboard.domain import Outcome, TerminationReason
+from darkboard.game_rules import XIANGQI_INITIAL_FEN as INITIAL_FEN
 from darkboard.game_rules import (
-    XIANGQI_PROTOCOL_VERSION,
-    XIANGQI_SYSTEM_PROMPT,
     Adjudication,
     AppliedMove,
     InvalidMoveError,
 )
 
-INITIAL_FEN = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
 _FILES = "abcdefghi"
 _RANKS = "0123456789"
 _PIECES = frozenset("KABNRCPkabnrcp")
@@ -114,6 +112,9 @@ class XiangqiPosition:
 
     @property
     def result(self) -> Adjudication | None:
+        return self._result
+
+    def automatic_result(self) -> Adjudication | None:
         return self._result
 
     def _position_key(self) -> str:
@@ -359,41 +360,3 @@ class XiangqiPosition:
         self._keys.append(self._position_key())
         self._result = self._determine_result(mover)
         return AppliedMove(move_text=command, notation=None, position=self.fen())
-
-
-class XiangqiRules:
-    game_kind = GameKind.XIANGQI
-    protocol_version = XIANGQI_PROTOCOL_VERSION
-    system_prompt = XIANGQI_SYSTEM_PROMPT
-
-    def __init__(self) -> None:
-        self._position = XiangqiPosition()
-
-    @property
-    def plies(self) -> int:
-        return self._position.plies
-
-    @property
-    def to_move(self) -> str:
-        return self._position.to_move
-
-    @property
-    def initial_fen(self) -> str:
-        return self._position.initial_fen
-
-    def first_user_message(self, actor: str) -> str:
-        side = self.game_kind.side_name(actor)
-        first_side = self.game_kind.first_side_name
-        return f"You are {side}. {first_side} moves first. Submit your first move."
-
-    def opponent_move_message(self, actor: str, move_text: str, *, introduce: bool) -> str:
-        side = self.game_kind.side_name(actor)
-        if introduce:
-            return f"You are {side}. Opponent move: {move_text}. Submit your next move."
-        return f"Opponent move: {move_text}. Submit your next move."
-
-    def apply_move(self, command: str) -> AppliedMove:
-        return self._position.apply_move(command)
-
-    def automatic_result(self) -> Adjudication | None:
-        return self._position.result

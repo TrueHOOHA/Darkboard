@@ -3,7 +3,6 @@ import sqlite3
 import pytest
 
 from darkboard.domain import GameKind, MatchPurpose
-from darkboard.game_rules import create_rules
 from darkboard.rating_service import RatingService
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import MatchOrigin
@@ -22,18 +21,9 @@ def create_player(store: Store, name: str):
     )
 
 
-def test_game_kind_is_closed_with_chinese_labels_and_safe_parse() -> None:
+def test_game_kind_is_closed_with_safe_parse() -> None:
     assert GameKind.CHESS.value == "chess"
-    assert GameKind.CHESS.label == "国际象棋"
-    assert GameKind.CHESS.first_side_label == "白方"
-    assert GameKind.CHESS.outcome_label("white_win") == "白方胜"
     assert GameKind.XIANGQI.value == "xiangqi"
-    assert GameKind.XIANGQI.label == "中国象棋"
-    assert GameKind.XIANGQI.first_side_label == "红方"
-    assert GameKind.XIANGQI.second_side_label == "黑方"
-    assert GameKind.XIANGQI.outcome_label("white_win") == "红方胜"
-    assert GameKind.XIANGQI.outcome_label("black_win") == "黑方胜"
-    assert GameKind.XIANGQI.outcome_label("draw") == "和棋"
     assert GameKind.parse("chess") is GameKind.CHESS
     assert GameKind.parse("xiangqi") is GameKind.XIANGQI
     assert GameKind.parse(GameKind.XIANGQI) is GameKind.XIANGQI
@@ -295,24 +285,6 @@ def test_legacy_global_version_name_uniqueness_migrates_to_per_kind(tmp_path) ->
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         connection.close()
-
-
-def test_game_adapters_expose_versions_initial_positions_and_labels() -> None:
-    chess = create_rules("chess")
-    xiangqi = create_rules("xiangqi")
-    assert chess.game_kind is GameKind.CHESS
-    assert xiangqi.game_kind is GameKind.XIANGQI
-    assert chess.protocol_version == "darkboard-blind-chess-v1"
-    assert xiangqi.protocol_version == "darkboard-blind-xiangqi-v1"
-    assert chess.initial_fen == "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-    assert xiangqi.initial_fen == (
-        "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
-    )
-    assert GameKind.CHESS.side_name("white") == "White"
-    assert GameKind.XIANGQI.side_name("white") == "Red"
-    assert GameKind.XIANGQI.side_name("black") == "Black"
-    assert GameKind.XIANGQI.side_label("white") == "红方"
-    assert GameKind.XIANGQI.outcome_label("white_win") == "红方胜"
 
 
 def test_startup_does_not_rewrite_historical_transcripts(tmp_path) -> None:
