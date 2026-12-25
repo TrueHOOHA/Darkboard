@@ -270,17 +270,7 @@ def test_running_match_updates_over_sse(page: Page, live_server: str) -> None:
 
 @pytest.mark.browser
 def test_user_can_calibrate_a_reference_pool_from_html(page: Page, live_server: str) -> None:
-    configure_mock(page, live_server, "Anchor A", "resign")
-    configure_mock(page, live_server, "Anchor B", "e2e4")
-
-    page.goto(live_server)
-    page.get_by_role("button", name="校准参考池").click()
-    dialog = page.get_by_role("dialog", name="校准 Reference Pool")
-    dialog.get_by_label("版本名称").fill("v1")
-    dialog.get_by_label("Anchor A", exact=True).check()
-    dialog.get_by_label("Anchor B", exact=True).check()
-    with page.expect_navigation(wait_until="load"):
-        dialog.get_by_role("button", name="开始校准").click()
+    calibrate_two_anchors(page, live_server)
 
     expect(page.locator("#rating-table tbody tr")).to_have_count(2, timeout=15000)
     row_a = page.locator("#rating-table tbody tr").filter(has_text="Anchor A")
