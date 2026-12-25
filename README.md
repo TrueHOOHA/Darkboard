@@ -11,6 +11,13 @@ Darkboard 用**纯文字盲棋的胜、和、负**评价 AI。评分反映规则
 - **只看结果**：不展示引擎推荐、胜率曲线、过程能力分或模型隐藏推理。
 - **评分可复核**：SQLite 保存结构化数据，JSONL 保存完整对局记录；无效与重复对局不增加有效证据。
 - **相对评分**：Elo 只在同一评分版本和固定参考池内比较，不是绝对棋力或通用智能分。
+- **分棋种评分**：每个“AI Player × 棋种 × 参考池版本”都有独立 Elo、有效样本量和置信区间。不同棋种的 Elo 不比较、不平均；未来同一 AI 可以并排展示三个分数。
+
+## 多棋种评分原则
+
+围棋、国际象棋和中国象棋的状态空间与记忆负担不同，因此各自维护参考池和评分版本。当前只有国际象棋可以产生真实评分；以后新增其他棋种时，没有有效数据的棋种只显示“暂无评分”。
+
+如果未来增加 Darkboard Composite Index，它只能是三个独立评分之上的可选摘要，必须显式声明权重和归一化方法，不能直接平均三个 Elo。
 
 ## 安装
 
@@ -145,6 +152,7 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 - [纯文字盲棋决策](docs/adr/0001-text-only-blind-ai-matches.md)
 - [版本化参考池与批量 Elo](docs/adr/0002-versioned-pool-batch-elo.md)
 - [纯 HTML 本地控制台](docs/adr/0003-html-only-local-console.md)
+- [每种棋独立评分](docs/adr/0004-independent-ratings-per-game.md)
 - [第三方界面来源](THIRD_PARTY_NOTICES.md)
 
 ## 后续方向
