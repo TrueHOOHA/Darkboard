@@ -1,0 +1,192 @@
+import asyncio
+import json
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field, SecretStr
+
+from darkboard.runner import MatchRunner
+from darkboard.store import Store, public_match, public_player
+
+PACKAGE_DIR = Path(__file__).parent
+TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
+
+
+class PlayerRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    provider: Literal["mock", "openai_compatible"] = "mock"
+    model: str = Field(default="scripted-v1", min_length=1, max_length=200)
+    base_url: str = "https://api.openai.com/v1"
+    api_key: SecretStr | None = None
+    temperature: float | None = 0.0
+    max_tokens: int = Field(default=256, ge=1, le=4096)
+    script: str = ""
+
+
+class MatchRequest(BaseModel):
+    white_id: str
+    black_id: str
+
+
+def create_app(*, data_dir: str | Path = "var") -> FastAPI:
+    store = Store(Path(data_dir))
+    store.invalidate_interrupted_matches()
+    api_keys: dict[str, str] = {}
+    runner = MatchRunner(store, api_keys)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await runner.close()
+        store.close()
+
+    app = FastAPI(title="Darkboard", version="0.1.0", lifespan=lifespan)
+    app.state.store = store
+    app.state.api_keys = api_keys
+    app.state.runner = runner
+    app.mount(
+        "/static",
+        StaticFiles(directory=PACKAGE_DIR / "static"),
+        name="static",
+    )
+
+    @app.get("/", response_class=HTMLResponse)
+    async def leaderboard(request: Request) -> HTMLResponse:
+        return TEMPLATES.TemplateResponse(
+            request=request,
+            name="index.html",
+            context={"active": "leaderboard", "players": store.list_players()},
+        )
+
+    @app.get("/matches", response_class=HTMLResponse)
+    async def matches(request: Request) -> HTMLResponse:
+        return TEMPLATES.TemplateResponse(
+            request=request,
+            name="matches.html",
+            context={
+                "active": "matches",
+                "players": store.list_players(),
+                "matches": store.list_matches(),
+            },
+        )
+
+    @app.get("/matches/{match_id}", response_class=HTMLResponse)
+    async def match_detail(request: Request, match_id: str) -> HTMLResponse:
+        match = store.get_match(match_id)
+        if match is None:
+            raise HTTPException(status_code=404, detail="对局不存在。")
+        return TEMPLATES.TemplateResponse(
+            request=request,
+            name="match_detail.html",
+            context={"active": "matches", "match": match},
+        )
+
+    @app.get("/matches/{match_id}/transcript", response_class=FileResponse)
+    async def download_transcript(match_id: str) -> FileResponse:
+        if store.get_match(match_id) is None:
+            raise HTTPException(status_code=404, detail="对局不存在。")
+        path = store.data_dir / "transcripts" / f"{match_id}.jsonl"
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="对局尚无文字记录。")
+        return FileResponse(
+            path,
+            media_type="application/x-ndjson",
+            filename=f"darkboard-{match_id}.jsonl",
+        )
+
+    @app.post("/api/players", status_code=201)
+    async def create_player(request: Request, payload: PlayerRequest) -> dict[str, object]:
+        name = payload.name.strip()
+        model = payload.model.strip()
+        if not name or not model:
+            raise HTTPException(status_code=422, detail="名称和模型不能为空。")
+        if payload.provider == "openai_compatible":
+            if payload.api_key is None or not payload.api_key.get_secret_value():
+                raise HTTPException(status_code=422, detail="OpenAI 兼容玩家需要 API 密钥。")
+            if not payload.base_url.startswith(("http://", "https://")):
+                raise HTTPException(status_code=422, detail="接口地址必须是 HTTP(S) URL。")
+        try:
+            player = store.create_player(
+                name=name,
+                provider=payload.provider,
+                model=model,
+                base_url=payload.base_url,
+                temperature=payload.temperature,
+                max_tokens=payload.max_tokens,
+                script=payload.script,
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="该 AI 名称已存在。") from None
+        if payload.provider == "openai_compatible" and payload.api_key is not None:
+            api_keys[player.id] = payload.api_key.get_secret_value()
+        return public_player(player)
+
+    @app.post("/api/matches", status_code=202)
+    async def start_match(payload: MatchRequest) -> dict[str, object]:
+        white = store.get_player(payload.white_id)
+        black = store.get_player(payload.black_id)
+        if white is None or black is None:
+            raise HTTPException(status_code=404, detail="AI Player 不存在。")
+        for player in (white, black):
+            if player.provider == "openai_compatible" and player.id not in api_keys:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{player.name} 的密钥已随服务重启清除，请重新配置 AI。",
+                )
+        records = runner.start_pair(white_id=white.id, black_id=black.id)
+        return {"matches": [public_match(record) for record in records]}
+
+    @app.get("/api/matches/{match_id}")
+    async def read_match(match_id: str) -> dict[str, object]:
+        match = store.get_match(match_id)
+        if match is None:
+            raise HTTPException(status_code=404, detail="对局不存在。")
+        return {
+            "match": public_match(match),
+            "events": [asdict(event) for event in store.list_events(match_id)],
+        }
+
+    @app.get("/api/matches/{match_id}/stream")
+    async def stream_match(match_id: str) -> StreamingResponse:
+        if store.get_match(match_id) is None:
+            raise HTTPException(status_code=404, detail="对局不存在。")
+
+        async def events() -> AsyncIterator[str]:
+            queue = runner.subscribe(match_id)
+            last_sequence = 0
+            try:
+                for event in store.list_events(match_id):
+                    last_sequence = event.sequence
+                    yield f"id: {event.sequence}\ndata: {json.dumps(asdict(event))}\n\n"
+                    if event.kind == "status":
+                        return
+                while True:
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=15)
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    if event.sequence <= last_sequence:
+                        continue
+                    last_sequence = event.sequence
+                    yield f"id: {event.sequence}\ndata: {json.dumps(asdict(event))}\n\n"
+                    if event.kind == "status":
+                        return
+            finally:
+                runner.unsubscribe(match_id, queue)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    return app

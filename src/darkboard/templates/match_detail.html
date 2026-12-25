@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}盲棋对局 · Darkboard{% endblock %}
+{% block content %}
+<div id="match-detail" data-match-id="{{ match.id }}">
+  <header class="page-header">
+    <div><p class="eyebrow">HUMAN-ONLY SPECTATOR VIEW</p><h1>盲棋对局</h1><p class="page-description"><span class="white-dot"></span>{{ match.white_name }} <span class="versus">VS</span> {{ match.black_name }}<br>你看到的是全知棋盘；双方 AI 仍只见各自的文字。</p></div>
+    <div class="match-actions"><span id="match-status" class="badge">{{ {'running': '进行中', 'completed': '已完成', 'invalid': '无效'}[match.status] }}</span><a class="secondary-button download-button" href="/matches/{{ match.id }}/transcript">下载 JSONL</a></div>
+  </header>
+  <div class="game-layout">
+    <section class="board-panel" aria-label="棋盘与回放">
+      <div class="player-ruler"><span>黑方</span><strong>{{ match.black_name }}</strong></div>
+      <div id="chessboard" class="chessboard" role="grid" aria-label="人类全知棋盘"></div>
+      <div class="player-ruler"><span>白方</span><strong>{{ match.white_name }}</strong></div>
+      <div class="replay-controls">
+        <button class="secondary-button" id="previous-move" type="button">上一步</button>
+        <button class="primary-button" id="play-replay" type="button">播放</button>
+        <button class="secondary-button" id="next-move" type="button">下一步</button>
+        <label class="speed-control">回放速度<select id="replay-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        <button class="secondary-button" id="flip-board" type="button">翻转棋盘</button>
+      </div>
+      <label class="replay-progress">回放进度 <span id="replay-label">0 / 0</span><input id="replay-position" type="range" min="0" max="0" value="0"></label>
+    </section>
+    <aside class="moves-panel" aria-label="走子历史"><div class="panel-heading"><div><p class="eyebrow">ACCEPTED MOVES</p><h2>走子历史</h2></div></div><ol id="move-list" class="move-list"></ol></aside>
+  </div>
+  <section class="transcript-panel" aria-labelledby="dialogue-heading">
+    <div class="transcript-header"><div><p class="eyebrow">INFORMATION BOUNDARY</p><h2 id="dialogue-heading">信息隔离检查</h2></div><div class="dialogue-tabs"><button type="button" data-dialogue="white" aria-pressed="true">白方实际文字</button><button type="button" data-dialogue="black" aria-pressed="false">黑方实际文字</button><button type="button" data-dialogue="events" aria-pressed="false">裁判事件</button></div></div>
+    <div id="dialogue-view" class="dialogue-view" aria-live="polite"></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="/static/match.js"></script>{% endblock %}

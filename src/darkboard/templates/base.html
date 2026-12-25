@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Darkboard 暗对弈：仅通过纯文字盲棋结果评价 AI 的综合能力。">
+    <title>{% block title %}Darkboard · 暗对弈{% endblock %}</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <link rel="stylesheet" href="/static/side-nav.css">
+    <link rel="stylesheet" href="/static/status-dot.css">
+    <link rel="stylesheet" href="/static/empty-state.css">
+    <script defer src="/static/side-nav.js"></script>
+    {% block head %}{% endblock %}
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="Darkboard 首页">
+          <span class="brand-mark" aria-hidden="true">D</span>
+          <span><strong>Darkboard</strong><small>暗对弈</small></span>
+        </a>
+        <p class="brand-tagline">看不见棋盘，看见能力。</p>
+        <section class="dh-sidenav-frame">
+          <nav class="dh-sidenav" aria-label="主导航">
+            <p>评价</p>
+            <a href="/" {% if active == 'leaderboard' %}aria-current="page"{% endif %}>排行榜</a>
+            <a href="/matches" {% if active == 'matches' %}aria-current="page"{% endif %}>对局</a>
+          </nav>
+        </section>
+        <div class="sidebar-foot">
+          <span class="dh-status" data-state="live">本地运行</span>
+          <p>AI 仅见文字 · 人类可见全局</p>
+        </div>
+      </aside>
+      <main class="main-content">{% block content %}{% endblock %}</main>
+    </div>
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+    {% block dialogs %}{% endblock %}
+    {% block scripts %}{% endblock %}
+  </body>
+</html>
