@@ -12,97 +12,97 @@ Status: ready-for-agent
 
 ## User Stories
 
-1. As 评测者, I want to select 中国象棋 as the Game Kind when creating a free Paired Match, so that I can run blind matches in a second chess variant.
-2. As 评测者, I want every 中国象棋 Paired Match to still create two Blind Matches with swapped first/second sides, so that first-move advantage is controlled the same way as in international chess.
-3. As 评测者, I want every 中国象棋 Blind Match to start from the standard initial position without opening presets, so that evaluation is not guided by prepared openings.
-4. As AI Player, I want to receive only the rules, my side identity, my continuous text dialogue and referee notifications, so that I remain blind to the board and real-time position.
-5. As AI Player, I want to be explicitly told whether I am Red or Black and that Red moves first, so that I can track my side correctly.
-6. As 评测者, I want 中国象棋 formal responses to use strict ICCS coordinate moves or `resign`, so that the Referee can validate moves without ambiguity.
-7. As AI Player, I want my first invalid or malformed response to receive one clear retry, and a second consecutive invalid response to forfeit the game, so that matches reliably terminate.
-8. As 评测者, I want empty responses and 120-second timeouts to forfeit, and network/provider failures to become Invalid Match records, so that attribution of failure remains correct.
-9. As 评测者, I want checkmate to be a loss for the side to move and stalemate (困毙) to also be a loss for the side to move, so that 中国象棋 terminal rules are correct.
-10. As 评测者, I want moves that leave my general in check or make the two generals face each other to be rejected as illegal, so that standard 中国象棋 movement and palace/river constraints are enforced.
-11. As 评测者, I want kings never to be capturable and terminal positions to be adjudicated automatically after each legal move, so that illegal king captures cannot enter Match Records.
-12. As 评测者, I want the third occurrence of the same position (pieces plus side to move) to be adjudicated automatically, so that repetition outcomes are deterministic and auditable.
-13. As 评测者, I want a side that checks on every move of the repeating cycle to lose by Perpetual Check, while all other repetitions are draws, so that long-check behavior is handled without complex chasing rules.
-14. As 评测者, I want natural checkmate/stalemate to take priority over repetition adjudication, and repetition adjudication to take priority over the 300-ply length cap, so that outcomes follow a single explicit precedence.
-15. As 评测者, I want no extra 60-round no-capture draw or insufficient-material draw in 中国象棋, so that the only length boundary is the shared 300-ply cap.
-16. As 评测者, I want resignation accepted and no draw offers supported, so that 中国象棋 reuses the existing match protocol.
-17. As 维护者, I want 中国象棋 to use a new protocol version `darkboard-blind-xiangqi-v1` with its own English rules prompt, while international chess prompt, messages and protocol version remain unchanged, so that protocols stay auditable per Game Kind.
-18. As AI Player, I want neither my own dialogue nor my opponent's dialogue to contain board diagrams, FEN, legal-move lists or position summaries, so that the blind information boundary is preserved.
-19. As 访客, I want a 9-column by 10-row 中国象棋 board with palace diagonals, the river and traditional red/black piece glyphs, so that I can understand the human-only Spectator View.
-20. As 访客, I want Red at the bottom by default and a flip control that swaps the board and the side rulers together, so that I can inspect the position from either side.
-21. As 访客, I want the turn indicator to show “红方行动 / 黑方行动 / 对局已结束”, so that I always know whose turn it is or that the match ended.
-22. As 访客, I want text tabs labeled “红方实际文字 / 黑方实际文字 / 裁判事件”, so that I can verify the information boundary for either side.
-23. As 访客, I want the accepted-move history to show formal ICCS coordinates with round numbers, so that I can follow the game without generated Chinese notation.
-24. As 访客, I want replay to support play, pause, previous, next, scrubbing, speed and flipping using per-move position snapshots, so that I can inspect any moment of a 中国象棋 match.
-25. As 访客, I want the match list to show a Game Kind column and kind-appropriate side labels and outcome text, so that I can distinguish 国际象棋 and 中国象棋 records.
-26. As 审计者, I want new 中国象棋 JSONL Match Records to carry Game Kind, protocol version, ICCS coordinate moves and 中国象棋 FEN snapshots, so that I can independently audit the game.
-27. As 审计者, I want historical JSONL Match Records to remain byte-for-byte unchanged and old SQLite rows to default to 国际象棋, so that existing evidence stays immutable and compatible.
-28. As 评测者, I want to choose 中国象棋 when calibrating a Reference Pool, so that the created rating version belongs only to that Game Kind.
-29. As 评测者, I want to reuse the same configured AI Players in both 国际象棋 and 中国象棋 reference pools without duplicating player configurations, so that fixed AI Player identities stay consistent across games.
-30. As 评测者, I want rating version names to be unique within a Game Kind rather than globally, so that both 国际象棋 and 中国象棋 can have their own `v1` while remaining isolated.
-31. As 评测者, I want old API requests that omit `game_kind` to keep defaulting to 国际象棋, so that existing clients and automation remain compatible.
-32. As 评测者, I want 中国象棋 reference calibration to run all internal paired matches with swapped sides under the 中国象棋 rules adapter, so that reference ratings are estimated only from valid 中国象棋 evidence.
-33. As 评测者, I want reference ratings to remain anchored at mean 1500 within each version and never shared with 国际象棋, so that each Game Kind has its own relative scale.
-34. As 评测者, I want the evaluation dialog to select an explicit ready rating version labeled with its Game Kind, so that a candidate cannot be evaluated against the wrong pool or version.
-35. As 评测者, I want backend rejection and frontend filtering when a candidate is a reference member of the selected version, so that self-play cannot enter evaluation evidence.
-36. As 评测者, I want evaluation matches to inherit the selected version's Game Kind and mixed-kind records to be rejected, so that Elo estimation is never jointly fitted across games.
-37. As 评测者, I want effective games, duplicate matches, 95% confidence intervals and frozen reference scores to be isolated by AI Player, Game Kind and rating version, so that evidence counts and uncertainty are correct.
-38. As 评测者, I want the leaderboard to show one row per configured AI Player and fixed columns for 国际象棋, 中国象棋 and 围棋, so that independent scores are visible side by side without implying a combined score.
-39. As 评测者, I want each implemented game column to have its own version selector defaulting to that Game Kind's newest version, with per-kind URL query parameters preserving my selection, so that I can inspect versions independently.
-40. As 评测者, I want each score cell to show reference/candidate role, Elo, 95% confidence interval, effective games and duplicate count when available, so that I can judge the evidence behind every score.
-41. As 评测者, I want missing scores to show “暂无评分” and a calibrating version to show “校准中” with automatic refresh, so that pending and absent evidence are clearly distinguished.
-42. As 评测者, I want the 围棋 column to always show “暂无评分” with no version selector, calibration or evaluation action, so that the future Game Kind is represented without fabricated data.
-43. As 评测者, I want the top summary to show version/status/effective games separately per Game Kind with no cross-kind total, so that no composite score is implied.
-44. As 评测者, I want the matrix to default to sorting AI Players by name and optionally sort by a single chosen Game Kind's Elo, so that rows never imply a cross-kind ranking or average.
-45. As 评测者, I want the new-match dialog labels to switch between “白方/黑方” for 国际象棋 and “红方/黑方” for 中国象棋, so that side selection matches each game's conventions.
-46. As 评测者, I want starting a calibration to automatically select the new version for that Game Kind and show its running progress, so that I can observe completion without extra navigation.
-47. As 维护者, I want the existing restart behavior to mark interrupted running matches invalid and finalize pending calibration/candidate batches per their Game Kind, so that infrastructure interruptions still never count as AI losses.
-48. As 维护者, I want the closed Game Kind set to accept only 国际象棋 and 中国象棋, with `go` rejected before any record is created, so that unimplemented rules cannot leak into storage or ratings.
-49. As 维护者, I want the shared Referee core to own protocol, timeout, retry, events and length cap, while each Game Kind adapter owns board state, rules, prompt and notation, so that future Game Kind support plugs into one boundary.
-50. As 维护者, I want 中国象棋 rules implemented inside the repository without adding a third-party rules dependency, so that repetition adjudication and move validation stay deterministic and fully testable.
+1. 作为评测者，我希望在创建自由 Paired Match 时选择中国象棋作为 Game Kind，以便在第二种棋类中运行盲棋对局。
+2. 作为评测者，我希望每一组中国象棋 Paired Match 仍然包含两盘交换先后手的 Blind Match，以便像国际象棋一样控制先手优势。
+3. 作为评测者，我希望每一盘中国象棋 Blind Match 都从标准初始局面开始且没有预设开局，以便评测不受准备好的开局引导。
+4. 作为 AI Player，我希望只收到规则、己方身份、自己的连续文字对话和裁判通知，以便保持对棋盘与实时局面的盲视。
+5. 作为 AI Player，我希望被明确告知自己是红方还是黑方以及红方先走，以便正确跟踪己方阵营。
+6. 作为评测者，我希望中国象棋的正式响应严格使用 ICCS 坐标着法或 `resign`，以便 Referee 无歧义地校验着法。
+7. 作为 AI Player，我希望第一次非法或格式错误的响应获得一次清晰重试，连续第二次非法响应则判负，以便对局可靠终止。
+8. 作为评测者，我希望空响应与 120 秒超时判负，而网络或供应商故障记为 Invalid Match，以便失败归因保持正确。
+9. 作为评测者，我希望将死判行棋方负，困毙（stalemate）也判行棋方负，以便中国象棋终局规则正确。
+10. 作为评测者，我希望让己方将帅被将军或将帅照面的着法被判非法，以便执行中国象棋标准走法以及九宫与河界限制。
+11. 作为评测者，我希望将帅永远不可被吃且合法落子后自动判定终局，以便非法吃将不会进入 Match Record。
+12. 作为评测者，我希望同一局面（棋子位置加行棋方）第三次出现时自动裁决，以便重复局面结果确定且可审计。
+13. 作为评测者，我希望在重复循环中每一步都将军的一方因 Perpetual Check 判负，其余重复判和，以便在不实现复杂长捉规则时处理长将。
+14. 作为评测者，我希望自然将死/困毙优先于重复裁决，重复裁决优先于 300 着长度上限，以便结果遵守单一明确优先级。
+15. 作为评测者，我希望中国象棋不额外启用 60 回合无吃子和棋或无子可胜和棋，以便唯一长度边界是共享的 300 着上限。
+16. 作为评测者，我希望认输被接受且不支持协商和棋，以便中国象棋复用现有对局协议。
+17. 作为维护者，我希望中国象棋使用新的协议版本 `darkboard-blind-xiangqi-v1` 和独立英文规则提示，同时保持国际象棋提示、消息与协议版本不变，以便每个 Game Kind 的协议可审计。
+18. 作为 AI Player，我希望自己的对话和对手的对话都不包含棋盘图、FEN、合法着法列表或局面摘要，以便保持盲棋信息边界。
+19. 作为访客，我希望看到带九宫斜线、楚河汉界与传统红黑棋子字形的 9 列 × 10 行中国象棋棋盘，以便理解仅人类可见的 Spectator View。
+20. 作为访客，我希望默认红方在下，并且翻转棋盘时棋盘与双方标尺一起交换，以便从任一方视角检查局面。
+21. 作为访客，我希望行动指示显示“红方行动 / 黑方行动 / 对局已结束”，以便始终知道轮到哪方或对局已结束。
+22. 作为访客，我希望文字标签为“红方实际文字 / 黑方实际文字 / 裁判事件”，以便核验双方的信息边界。
+23. 作为访客，我希望已接受着法历史按回合显示正式 ICCS 坐标，以便无需生成中文记谱也能跟随对局。
+24. 作为访客，我希望回放支持播放、暂停、上一步、下一步、拖动、速度和翻转，并使用每步局面快照，以便检查中国象棋对局的任意时刻。
+25. 作为访客，我希望对局列表显示棋种列以及按棋种对应的先后手标签和结果文案，以便区分国际象棋与中国象棋记录。
+26. 作为审计者，我希望新的中国象棋 JSONL Match Record 携带 Game Kind、协议版本、ICCS 坐标着法与中国象棋 FEN 快照，以便独立审计对局。
+27. 作为审计者，我希望历史 JSONL Match Record 保持逐字节不变，旧 SQLite 行默认迁移为国际象棋，以便既有证据不可变且兼容。
+28. 作为评测者，我希望校准 Reference Pool 时选择中国象棋，以便创建的评分版本只属于该 Game Kind。
+29. 作为评测者，我希望同一批已配置 AI Player 可以同时进入国际象棋与中国象棋参考池而无需复制 AI 配置，以便固定 AI Player 身份跨棋种保持一致。
+30. 作为评测者，我希望评分版本名称只在同一 Game Kind 内唯一而非全局唯一，以便国际象棋与中国象棋都可以拥有自己的 `v1` 且保持隔离。
+31. 作为评测者，我希望省略 `game_kind` 的旧 API 请求继续默认国际象棋，以便既有客户端与自动化保持兼容。
+32. 作为评测者，我希望中国象棋参考池校准在中国象棋规则适配器下运行所有交换先后手的池内对局，以便参考分只根据有效中国象棋证据估计。
+33. 作为评测者，我希望每个版本内的参考分仍以平均 1500 为锚点且不与国际象棋共享，以便每个 Game Kind 拥有自己的相对尺度。
+34. 作为评测者，我希望评测弹窗显式选择带棋种标识的已完成校准评分版本，以便候选不会针对错误参考池或版本评测。
+35. 作为评测者，我希望当候选 AI 是该评分版本的参考池成员时后端拒绝且前端过滤，以便自对弈无法进入评测证据。
+36. 作为评测者，我希望评测对局继承所选版本的 Game Kind 且混棋种记录被拒绝，以便 Elo 估计绝不跨棋种联合拟合。
+37. 作为评测者，我希望有效对局数、重复对局数、95% 置信区间与冻结参考分按 AI Player × Game Kind × 评分版本隔离，以便证据数量和不确定性正确。
+38. 作为评测者，我希望排行榜每个已配置 AI Player 一行并固定显示国际象棋、中国象棋、围棋三列，以便不暗示综合分而并排查看独立分数。
+39. 作为评测者，我希望每个已实现棋种列拥有独立版本选择器并默认选择该棋种最新版本，同时用按棋种的 URL 查询参数保存选择，以便独立检查版本。
+40. 作为评测者，我希望每个评分格在有数据时显示参考/候选角色、Elo、95% 置信区间、有效对局与重复数，以便判断分数背后的证据。
+41. 作为评测者，我希望缺少评分时显示“暂无评分”，校准中的版本显示“校准中”并自动刷新，以便区分待完成证据与不存在证据。
+42. 作为评测者，我希望围棋列始终显示“暂无评分”且没有版本选择、校准或评测操作，以便在不伪造数据的情况下呈现未来 Game Kind。
+43. 作为评测者，我希望顶部摘要按 Game Kind 分别显示版本/状态/有效对局且没有跨棋种合计，以便不暗示综合评分。
+44. 作为评测者，我希望矩阵默认按 AI Player 名称排序，并可显式只按单一 Game Kind 的 Elo 排序，以便行顺序绝不暗示跨棋种排名或平均。
+45. 作为评测者，我希望新建对局弹窗的先后手标签按棋种切换为“白方/黑方”或“红方/黑方”，以便选边符合各棋种惯例。
+46. 作为评测者，我希望启动校准后自动切换到该棋种的新版本并显示运行进度，以便无需额外导航即可观察完成。
+47. 作为维护者，我希望沿用重启行为：将中断的运行中对局标为无效并按 Game Kind 收尾待完成校准/候选批次，以便基础设施中断仍绝不算作 AI 判负。
+48. 作为维护者，我希望封闭的 Game Kind 集合只接受国际象棋与中国象棋，且 `go` 在创建任何记录前被拒绝，以便未实现规则不会泄漏进存储或评分。
+49. 作为维护者，我希望共享 Referee 核心负责协议、超时、重试、事件与长度上限，而每个 Game Kind 适配器负责棋盘状态、规则、提示与记法，以便未来棋种接入同一边界。
+50. 作为维护者，我希望中国象棋规则在仓库内实现且不新增第三方规则依赖，以便重复裁决与着法校验保持确定且完全可测。
 
 ## Implementation Decisions
 
-- **Domain vocabulary**: Extend the closed `GameKind` enum with `xiangqi` labeled “中国象棋”; keep `chess` unchanged. `GameKind.parse` remains strict and rejects `go` and every other unknown value. 围棋 is a presentation placeholder only and never enters the enum, SQLite, rating versions, or APIs.
-- **Side-slot mapping**: Preserve persisted/API/JSONL fields `white_id`, `black_id`, `Outcome.WHITE_WIN`, `Outcome.BLACK_WIN` as fixed first-mover/second-mover slots. For 国际象棋 display them as 白方/黑方; for 中国象棋 display the `white` slot as 红方 (first mover) and the `black` slot as 黑方. Side labels, turn labels, outcome labels, dialogue tabs, ruler labels and prompts are resolved centrally from Game Kind instead of being hard-coded in templates or scripts.
-- **Shared Referee core and game adapter**: Refactor the chess-only Referee into a Game Kind independent core covering message history, strict response handling, 120-second per-response timeout, one retry on first invalid response, second consecutive invalid forfeit, empty-response refusal forfeit, resignation forfeit, infrastructure Invalid Match, event emission, 300-ply cap and result assembly. Inject a per-Game-Kind adapter that provides initial state, formal response parsing, move legality/application, position snapshot serialization, automatic terminal/repetition adjudication, system prompt and protocol version. International chess continues to use the python-chess adapter; 中国象棋 uses an in-repository adapter with no new dependency. `MatchService` remains the public Referee entry and defaults to chess for compatibility.
-- **ICCS coordinate protocol**: 中国象棋 files `a`–`i` run left-to-right from Red's perspective; ranks `0`–`9` run from Red's baseline toward Black's baseline. Red starts at the bottom and moves first; Red general is `e0`, Black general `e9`; initial cannons are `b2`/`h2` and `b7`/`h7`. A formal response after trimming surrounding whitespace must exactly match four lowercase characters `[a-i][0-9][a-i][0-9]`, such as `h2e2` or `b0c2`, or be exactly `resign`. No piece suffix, separator, punctuation, Chinese notation, explanation or code fence is accepted.
-- **中国象棋 movement and legality**: Implement standard movement for general, advisor, elephant, horse, rook, cannon and pawn, including palace confinement for general/advisors, elephant-eye blocking and no river crossing for elephants, horse-leg blocking, cannon screen capture, pawn forward movement before the river and sideways movement after crossing, and generals never facing each other on an open file. A move is legal only if it does not leave the mover's own general attacked and never captures the opposing general. Check status includes attacks by any piece and the flying-general line.
-- **Terminal adjudication**: After each legal move, first resolve natural terminal states: checkmate (`checkmate`) and stalemate/困毙 (`stalemate`) are both losses for the side to move, with the opponent winning, so `stalemate` has game-kind-specific outcome semantics. If no natural terminal occurs, resolve repetition: position identity is piece placement plus side to move, ignoring counters; when a position occurs for the third time, inspect the cycle since its immediately previous occurrence. If exactly one side made a checking move on every one of its moves in that cycle, that side loses with reason `perpetual_check`; if both or neither satisfy that condition, the game is a draw with reason `repetition`. Long chase, one-check-one-chase and other formal Chinese repetition classifications are not implemented. Only if still not ended at 300 combined plies does the shared length cap produce a draw with reason `move_limit`. No 60-round no-capture draw, no insufficient-material draw and no draw offers are added.
-- **中国象棋 protocol version and prompts**: Use protocol version `darkboard-blind-xiangqi-v1`. Keep prompts and referee user messages in English. The 中国象棋 system prompt states blind play, standard initial position, Red moves first, the strict ICCS coordinate format with examples, the `resign` option and the prohibition on explanations/code fences. Red's first user message is `You are Red. Red moves first. Submit your first move.`. Black's first user message when first asked is `You are Black. Opponent move: <coordinate>. Submit your next move.`. Thereafter each side receives `Opponent move: <coordinate>. Submit your next move.`; after an invalid first response the existing generic invalid-response correction is appended and no board/FEN/legal-move list/position summary is ever sent. Chess prompt, messages and protocol version stay unchanged.
-- **Position snapshots and event fields**: Reuse existing event fields as game-generic slots per ADR 0006: `move_uci` stores the formal coordinate, `san` is empty/null for 中国象棋 (UI falls back to coordinate display), and `fen` stores the position snapshot after the move. 中国象棋 FEN uses UCCI/X-FEN notation: ten ranks from Black's baseline to Red's baseline, uppercase Red pieces and lowercase Black pieces, side token `w` for Red and `b` for Black, followed by `- - 0 1` counters; the initial snapshot is `rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1`. The counters never participate in repetition identity. Event sequence, actor, role, content, status and result-summary formats remain compatible; new transcript metadata already includes Game Kind and adds the 中国象棋 protocol version.
-- **Version namespace and migration**: Rating version names become unique per `(game_kind, name)` instead of globally; both games may own `v1`. Migrate existing SQLite rating versions without rewriting their names, IDs, statuses, members or ratings, assigning legacy rows to 国际象棋, and rebuild the version table/indexes as needed while preserving foreign-key relationships. Match and rating stores continue validating that every calibration/candidate match matches its rating version's Game Kind; old matches/versions without Game Kind columns migrate to 国际象棋. Historical JSONL is never rewritten.
-- **Ratings and isolation**: Keep the existing batch Elo estimator, 1500 mean anchor, duplicate deduplication, grouped pair bootstrap and confidence-interval behavior unchanged. Dedupe identity already includes Game Kind, rating version namespace, purpose and ordered players; keep it that way. Calibration versions are created with an explicit Game Kind and launch paired matches under that kind's rules; candidate evaluations inherit the selected version's kind. Mixed Game Kind estimator inputs remain rejected. A candidate that is a member of the selected version's reference pool is rejected by the backend with HTTP 409 and filtered out of the evaluation dialog's candidate choices; reference-pool calibration still requires at least two distinct AI Players. There is no cross-kind fitting, comparison or averaging.
-- **HTTP API compatibility and additions**: `POST /api/matches` accepts optional `game_kind` defaulting to `chess`; invalid kinds are rejected before creating records. `POST /api/rating-versions` accepts optional `game_kind` defaulting to `chess`; duplicate names conflict only within the same kind. `POST /api/evaluations` continues to identify a rating version and resolves the Game Kind from it, returning 409 for non-ready versions, missing reference ratings, or a candidate who is a reference member. Match list/detail/event APIs expose each match's Game Kind so pages can render kind-appropriate labels and boards; match transcript downloads keep the same route and JSONL contract.
-- **Web Console leaderboard**: Replace the single-version table with a matrix: one row per configured AI Player, fixed columns 国际象棋, 中国象棋 and 围棋. Each implemented game column has a version selector defaulting to that Game Kind's newest created version (including calibrating versions), its status and effective-game summary; cells show that version's role badge (参考/候选), Elo, 95% CI, effective games and duplicate count. A cell shows “校准中” while the selected version is calibrating without frozen scores and auto-refreshes; “暂无评分” appears when there is no version, no score for that player, or no usable evidence. The 围棋 column always shows “暂无评分” and has no selector or actions. The summary strip shows per-kind version/status/effective games with no cross-kind total.
-- **Sorting and version URL state**: Matrix rows default to stable sorting by AI Player name; an explicit control allows sorting by either 国际象棋 or 中国象棋 Elo only (unscored players last), never by an average or composite. Selected versions are preserved in per-kind query parameters (`chess_version`, `xiangqi_version`); legacy `version` is interpreted as 国际象棋 selection. Starting calibration switches that kind's selection to the new version.
-- **Web Console actions and dialogs**: The calibration dialog adds a Game Kind selector and creates a version for that kind; the evaluation dialog requires choosing an explicit ready rating version labeled with its Game Kind and dynamically updates candidate choices to exclude that version's reference members; the new-match dialog adds a Game Kind selector (国际象棋/中国象棋 only) and switches side labels between 白方/黑方 and 红方/黑方. The match list adds a Game Kind column and uses kind-appropriate side and outcome labels; no match-list filter is added.
-- **Spectator View and replay**: Choose board renderer from match Game Kind. For 中国象棋 render a 9-column by 10-row intersection board with palace diagonals, river marking and Chinese glyphs (Red: 帅仕相马车炮兵; Black: 将士象马车炮卒). Default Red at bottom, Black at top; flip swaps both board orientation and rule labels. Turn indicator shows 红方行动/黑方行动/对局已结束. Dialogue tabs show 红方实际文字/黑方实际文字/裁判事件 with the same information-isolation presentation. Move history shows formal coordinates with round numbers (Red odd move `.`, Black reply `…`). Replay reconstructs each position solely from per-move FEN snapshots and requires no frontend rules engine; play/pause/previous/next/slider/speed behavior stays equivalent to chess.
-- **Compatibility and lifecycle**: Existing chess flows, API defaults, old URLs, restart invalidation, transcript header generation and pending-work finalization continue to work. On service start, interrupted 中国象棋 matches become Invalid Match and their calibration/candidate groups finalize by Game Kind exactly like chess. Frontend keeps the shared native HTML/CSS/JavaScript approach and shared form-dialog behavior without adding a framework or runtime CDN.
+- **领域词汇**：在封闭的 `GameKind` 枚举中新增 `xiangqi`，标签为“中国象棋”，保持 `chess` 不变。`GameKind.parse` 保持严格并拒绝 `go` 及其他未知值。围棋只是展示占位，绝不进入枚举、SQLite、评分版本或 API。
+- **先后手槽位映射**：保留持久化/API/JSONL 字段 `white_id`、`black_id`、`Outcome.WHITE_WIN`、`Outcome.BLACK_WIN` 作为固定的先手/后手槽位。国际象棋展示为白方/黑方；中国象棋把 `white` 槽位展示为红方（先手），把 `black` 槽位展示为黑方。先后手标签、行动标签、结果标签、文字标签、标尺标签与提示词都由 `Game Kind` 统一解析，而不是硬编码在模板或脚本中。
+- **共享 Referee 核心与棋种适配器**：把仅支持国际象棋的 Referee 重构为 Game Kind 无关的核心，负责消息历史、严格响应处理、每次响应 120 秒超时、首次非法响应一次重试、连续第二次非法判负、空响应拒答判负、认输判负、基础设施 Invalid Match、事件发送、300 着上限与结果组装。注入按 Game Kind 实现的适配器，提供初始状态、正式响应解析、着法合法性与执行、局面快照序列化、自动终局/重复裁决、系统提示与协议版本。国际象棋继续使用 python-chess 适配器；中国象棋使用仓库内适配器且不新增依赖。`MatchService` 保持公共 Referee 入口并默认使用国际象棋。
+- **ICCS 坐标协议**：中国象棋纵列 `a`–`i` 从红方视角由左到右排列；横线 `0`–`9` 从红方底线指向黑方底线。红方在下先走；红帅在 `e0`，黑将在 `e9`；初始炮位为 `b2`/`h2` 与 `b7`/`h7`。去除首尾空白后的正式响应必须完全匹配四个小写字符 `[a-i][0-9][a-i][0-9]`（如 `h2e2`、`b0c2`），或完全等于 `resign`。不接受棋子后缀、分隔符、标点、中文记谱、解释或代码围栏。
+- **中国象棋走法与合法性**：实现将/帅、士/仕、象/相、马、车、炮、兵的标准走法，包括将帅与士的九宫限制、象眼阻挡与象不过河、马腿阻挡、炮架吃子、兵过河前只向前与过河后可横走，以及将帅不得在同一空文件上照面。只有不让己方将帅被攻击的着法才合法，且绝不允许吃对方将帅。将军检测包含所有棋子的攻击与将帅照面。
+- **终局裁决**：每步合法落子后先判自然终局：将死（`checkmate`）与困毙（`stalemate`）都判行棋方负、对方胜，因此 `stalemate` 在不同棋种下可对应不同胜者。若无自然终局再判重复：局面身份为棋子位置加行棋方，忽略计数；同一局面第三次出现时，检查自上一次出现以来的循环。若恰好一方在该循环中自己的每一步都走出将军，该方因长将判负，原因 `perpetual_check`；双方都满足或都不满足则和棋，原因 `repetition`。不实现长捉、一将一捉等正式中国棋规的重复裁量。仍未结束时，只有双方合计达到 300 着才由共享长度上限判和，原因 `move_limit`。不增加 60 回合无吃子和棋、无子可胜和棋或协商和棋。
+- **中国象棋协议版本与提示词**：协议版本为 `darkboard-blind-xiangqi-v1`。提示词与裁判用户消息保持英文。中国象棋系统提示说明盲棋、标准初始局面、红方先走、带示例的严格 ICCS 坐标格式、`resign` 选项以及禁止解释/代码围栏。红方第一条用户消息为 `You are Red. Red moves first. Submit your first move.`；黑方首次被询问时的第一条用户消息为 `You are Black. Opponent move: <coordinate>. Submit your next move.`；此后双方收到 `Opponent move: <coordinate>. Submit your next move.`。首次非法响应后追加现有通用非法响应纠正消息，且绝不发送棋盘、FEN、合法着法列表或局面摘要。国际象棋提示词、消息与协议版本保持不变。
+- **局面快照与事件字段**：按 ADR 0006 复用现有事件字段作为棋种通用槽位：`move_uci` 存正式坐标，中国象棋的 `san` 为空/`null`（UI 回退显示坐标），`fen` 存该着之后的局面快照。中国象棋 FEN 使用 UCCI/X-FEN 记法：从黑方底线到红方底线共十行，大写为红方、小写为黑方，行棋方用 `w`（红）或 `b`（黑），后接 `- - 0 1` 计数；初始快照为 `rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1`。计数不参与重复判定。事件序号、actor、role、content、status 与结果摘要格式保持兼容；新 transcript 元数据已包含 Game Kind 并添加中国象棋协议版本。
+- **版本命名空间与迁移**：评分版本名改为按 `(game_kind, name)` 唯一而非全局唯一；两种棋都可拥有 `v1`。迁移现有 SQLite 评分版本时不改写名称、ID、状态、成员与评分，旧行归为国际象棋，并按需重建版本表与索引以保持外键关系。Match 与 rating 存储继续校验校准/候选对局与其评分版本的 Game Kind 一致；缺少 Game Kind 列的旧对局/版本迁移为国际象棋。历史 JSONL 永不重写。
+- **评分与隔离**：保持现有批量 Elo 估计器、1500 平均锚点、重复去重、按配对重采样与置信区间行为不变。去重身份已包含 Game Kind、评分版本命名空间、用途与有序双方，继续保留。中国象棋校准版本以显式 Game Kind 创建并按该棋种规则启动交换先后手的对局；候选评测继承所选版本棋种。混棋种的估计输入仍被拒绝。候选若为所选版本参考池成员，后端返回 HTTP 409，前端评测弹窗候选列表动态过滤；参考池校准仍要求至少两名不同 AI Player。没有跨棋种拟合、比较或平均。
+- **HTTP API 兼容与补充**：`POST /api/matches` 接受可选 `game_kind`，默认 `chess`；非法棋种在创建记录前被拒绝。`POST /api/rating-versions` 接受可选 `game_kind`，默认 `chess`；名称冲突只发生在同棋种内。`POST /api/evaluations` 继续以评分版本标识，从版本解析 Game Kind；对未就绪版本、无参考评分或候选为参考成员返回 409。对局列表/详情/事件 API 暴露每盘对局的 Game Kind，供页面渲染对应标签与棋盘；transcript 下载保持相同路由与 JSONL 契约。
+- **Web Console 排行榜**：把单一版本表格替换为矩阵：每个已配置 AI Player 一行，固定列为国际象棋、中国象棋、围棋。每个已实现棋种列拥有版本选择器，默认选择该棋种最新创建的版本（包含校准中版本），并显示状态与有效对局摘要；格子内显示该版本下的角色徽章（参考/候选）、Elo、95% CI、有效对局和重复数。所选版本校准中且尚无冻结评分时格子显示“校准中”并自动刷新；无版本、该玩家无评分或无有效证据时显示“暂无评分”。围棋列始终显示“暂无评分”且无选择器或操作。摘要条按棋种显示版本/状态/有效对局，不显示跨棋种合计。
+- **排序与版本 URL 状态**：矩阵行默认按 AI Player 名称稳定排序；显式排序控件仅允许按国际象棋或中国象棋的 Elo 排序（无评分者排后），绝不提供平均分或综合分排序。所选版本保存在按棋种的查询参数中（`chess_version`、`xiangqi_version`）；旧 `version` 参数解释为国际象棋选择。启动校准后切换该棋种的选中版本并尽量保留其他棋种与排序参数。
+- **Web Console 操作与弹窗**：校准弹窗增加 Game Kind 选择器并创建该棋种版本；评测弹窗必须选择带棋种标识的已就绪评分版本，并动态更新候选列表以排除该版本参考成员；新建对局弹窗增加棋种选择（仅国际象棋/中国象棋），并按棋种把先后手标签切换为白方/黑方或红方/黑方。对局列表增加棋种列并按行显示棋种对应的先后手标签与结果文案；不增加列表筛选器。
+- **Spectator View 与回放**：按对局 Game Kind 选择棋盘渲染器。中国象棋渲染 9 列 × 10 行交叉点棋盘，包含九宫斜线、楚河汉界与中文棋子字形（红方：帅仕相马车炮兵；黑方：将士象马车炮卒）。默认红方在下、黑方在上；翻转同时交换棋盘方向与标尺标签。行动指示显示红方行动/黑方行动/对局已结束。文字标签显示红方实际文字/黑方实际文字/裁判事件，并保持相同的信息隔离呈现。走子历史按回合显示正式坐标（红方 `.`，黑方 `…`）。回放只依据每步 FEN 快照重建局面，不需要前端规则引擎；播放/暂停/上一步/下一步/滑块/速度行为与国际象棋等价。
+- **兼容性与生命周期**：既有国际象棋流程、API 默认值、旧 URL、重启失效、transcript 头生成与待完成任务收尾继续工作。服务启动时，中断的中国象棋对局变为 Invalid Match，其校准/候选分组按 Game Kind 收尾，与国际象棋一致。前端继续使用共享的原生 HTML/CSS/JavaScript 与共享对话框行为，不引入前端框架或运行时 CDN。
 
 ## Testing Decisions
 
-- **Good tests**: Test observable behavior at the highest existing seams with deterministic mock/scripted players and temporary data directories; never call real model APIs, never depend on public network, and never assert private helper implementation details. Tests assert user-visible HTML/API/JSONL/database outcomes and Referee results rather than internal algorithms.
-- **Referee seam (`MatchService`)**: Extend the existing scripted-player service tests. Cover strict ICCS parsing (valid moves, uppercase/extra text/code fence/Chinese notation rejected), each piece's movement constraints (palace, elephant eye/river, horse leg, cannon screen, pawn river crossing), flying-general illegality, no king capture, checkmate and stalemate-as-loss outcomes, third-occurrence repetition draw, single-side Perpetual Check loss, both-side-check draw, adjudication precedence over the 300-ply cap, 300-ply draw, one-retry/second-illegal forfeit, empty refusal, timeout, infrastructure Invalid Match, resignation, separate dialogues, side identity messages, absence of board/FEN/legal-move/glyph leaks, event field mapping (`move_uci` coordinate, empty `san`, 中国象棋 FEN snapshot), protocol version, and regression checks that chess behavior/messages remain unchanged.
-- **Web Console and HTTP seam**: Extend the existing FastAPI/uvicorn + Playwright browser suite and local mock-player fixtures. Cover selecting 中国象棋 in new-match/calibration/evaluation dialogs, API `game_kind` defaults and rejection of `go`/unknown kinds before record creation, paired swapped-side match creation, match list Game Kind column and labels, SSE live updates, 9×10 board rendering, default orientation, flipping with synchronized rulers, turn indicator, text-tab switching and dialogue isolation, coordinate move history, replay controls and snapshot reconstruction, JSONL metadata/protocol/FEN event download, and the three-column leaderboard matrix with independent per-kind version selectors, URL state, role/Elo/CI/effective-game/duplicate display, “校准中” auto-refresh, “暂无评分”, fixed Go placeholder, per-kind summaries, and name/single-kind sorting without composite scoring.
-- **Persistence, migration and rating seam**: Use Web/API integration tests with temporary SQLite databases (and existing raw legacy-SQLite fixtures) to verify per-kind version name uniqueness, legacy data migration to 国际象棋 preserving IDs/members/ratings, new 中国象棋 version/match persistence, rejection of candidate reference members, version-kind mismatch rejection, and no historical JSONL rewrite. Keep the existing pure Elo estimator tests for mixed-kind rejection, dedupe namespace behavior, mean anchor, draws, order independence and pair bootstrap unchanged; add kind-specific cases only where behavior changes.
-- **Regression baseline**: All existing 78 tests, Ruff checks, formatting checks and strict mypy must remain green. New browser tests use deterministic mock scripts, including short scripted 中国象棋 checkmate/stalemate/repetition sequences and running matches for SSE/replay verification.
+- **测试原则**：在最高现有测试缝用确定性模拟/脚本化玩家与临时数据目录测试可观察行为；不调用真实模型 API、不依赖公网，也不断言私有辅助实现细节。测试断言用户可见 HTML/API/JSONL/数据库结果与 Referee 结果，而非内部算法。
+- **Referee 测试缝（`MatchService`）**：扩展现有脚本化玩家服务测试。覆盖严格 ICCS 解析（合法着法，大写/额外文本/代码围栏/中文记谱被拒绝）、各棋子走法限制（九宫、象眼/河界、马腿、炮架、兵过河）、将帅照面非法、不可吃将、将死与困毙判负、第三次重复和棋、单方长将判负、双方循环将军和棋、重复/自然终局优先于长度上限、300 着上限和棋、一次重试/连续非法判负、空响应拒答、超时、基础设施 Invalid Match、认输、双方独立对话、身份消息、无棋盘/FEN/合法着法/字形泄漏、事件字段映射（`move_uci` 坐标、空 `san`、中国象棋 FEN 快照）、协议版本，以及国际象棋行为/消息/提示词保持不变的回归检查。
+- **Web Console 与 HTTP 测试缝**：扩展现有 FastAPI/uvicorn + Playwright 浏览器套件与本地模拟玩家夹具。覆盖新建对局/校准/评测弹窗选择中国象棋、API `game_kind` 默认值与拒绝 `go`/未知棋种且不创建记录、交换先后手对局创建、对局列表棋种列与标签、SSE 实时更新、9×10 棋盘渲染（含列数/宽高比）、默认朝向、翻转与标尺同步、行动指示、文字标签切换与对话隔离、坐标走子历史、回放滑动与快照重建、JSONL 元数据/协议/FEN 事件下载，以及三列排行榜矩阵：按棋种独立版本选择、URL 状态保持、角色/Elo/CI/有效对局/重复显示、校准状态“校准中”自动刷新、“暂无评分”、固定围棋占位、按棋种摘要、按名称或单一棋种排序且无综合评分。还覆盖评测弹窗切换版本时候选列表动态更新，以及参考成员被拒绝。
+- **持久化、迁移与评分测试缝**：使用临时 SQLite 数据库（含现有原始旧 Schema 夹具）的 Web/API 集成测试验证按棋种版本名唯一、旧数据迁移到国际象棋且保留 ID/成员/评分/相关批次记录、中国象棋版本与对局持久化、候选参考成员拒绝、版本与对局棋种不匹配拒绝，以及历史 JSONL 不被重写。现有纯 Elo 估计器测试保持混合棋种拒绝、去重命名空间、平均锚点、和棋、顺序无关与配对 bootstrap 行为不变，仅在行为变化处增加棋种用例。
+- **回归基线**：既有 78 个测试、Ruff 检查、格式检查与 strict mypy 必须保持绿色。新增浏览器测试使用确定性模拟脚本，包含短中国象棋将死/困毙/重复/长将序列与用于 SSE/回放验证的运行中对局。
 
 ## Out of Scope
 
-- 围棋 rules engine, 围棋 board rendering, 围棋 match creation/calibration/evaluation, 围棋 ratings, and persisted 围棋 versions; only the permanent “暂无评分” placeholder column is included.
-- Chinese notation (中文记谱) generation or display; only ICCS coordinate notation is supported.
-- Full official Chinese repetition/chasing rules such as long chase or one-check-one-chase; 60-round no-capture draw; insufficient-material automatic draw; draw offers or agreement.
-- Opening books, preset start positions, engine move recommendations, move-quality scoring, win-rate curves, reasoning-chain capture or display, and per-model prompt optimization.
-- Cross-Game-Kind comparison, averaging, combined ranking, Darkboard Composite Index, or any UI ordering that implies one.
-- Renaming or migrating historical chess fields, historical SQLite data beyond the compatibility migration, or rewriting historical JSONL.
-- Public deployment, accounts, authentication, multi-user collaboration, distributed task queues, interrupted-match resume, CLI business interfaces, or API-key persistence.
-- Adding a third-party 中国象棋 rules library or frontend framework.
+- 围棋规则引擎、围棋棋盘渲染、围棋对局创建/校准/评测、围棋评分与持久化版本；仅保留永久“暂无评分”占位列。
+- 中文记谱的生成或显示；仅支持 ICCS 坐标记法。
+- 完整官方中国重复/长捉规则（如长捉、一将一捉）、60 回合无吃子和棋、无子可胜自动和棋、协商和棋或提和。
+- 开局库、预设起始局面、引擎推荐、着法质量评分、胜率曲线、思维链采集与展示，以及按模型优化提示词。
+- 跨 Game Kind 比较、平均、综合排名、Darkboard Composite Index，或任何暗示综合分的界面排序。
+- 重命名或迁移历史国际象棋字段、超出兼容迁移的历史 SQLite 数据改写，或重写历史 JSONL。
+- 公网部署、账户、鉴权、多人协作、分布式任务队列、中断续跑、命令行业务界面或 API 密钥持久化。
+- 新增第三方中国象棋规则库或前端框架。
 
 ## Further Notes
 
-- Follow `GLOSSARY.md` vocabulary (`Game Kind`, `Blind Match`, `Referee`, `Paired Match`, `Reference Pool`, `Elo Rating`, `Match Record`, `Invalid Match`, `Duplicate Match`, `Spectator View`, `Web Console`, `Perpetual Check`) and the existing ADRs, especially ADR 0004 (independent ratings per game), ADR 0005 (simplified 中国象棋 repetition rules) and ADR 0006 (reuse first/second side slots and event fields).
-- Interface components continue to use the existing designs.here-derived Side nav, Status dot and Empty state patterns with Darkboard CSS variables; Chinese remains the primary UI/documentation language and code identifiers remain English.
-- Follow the repository's staged implementation convention: keep chess behavior passing throughout, add tests with each behavior slice, and land independent commits per stage.
+- 遵循 `GLOSSARY.md` 词汇（`Game Kind`、`Blind Match`、`Referee`、`Paired Match`、`Reference Pool`、`Elo Rating`、`Match Record`、`Invalid Match`、`Duplicate Match`、`Spectator View`、`Web Console`、`Perpetual Check`）及现有 ADR，尤其是 ADR 0004（每种棋独立评分）、ADR 0005（简化中国象棋重复裁决）与 ADR 0006（复用先手/后手槽位与事件字段）。
+- 界面组件继续使用现有 designs.here 派生的 Side nav、Status dot 与 Empty state 模式并采用 Darkboard CSS 变量；中文继续作为界面与文档主要语言，代码标识符使用英文。
+- 遵循仓库分阶段实现约定：全程保持国际象棋行为通过，每个行为切片配套测试，并按阶段提交独立 commit。
