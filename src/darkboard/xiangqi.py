@@ -14,6 +14,7 @@ from darkboard.game_rules import (
 INITIAL_FEN = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
 _FILES = "abcdefghi"
 _RANKS = "0123456789"
+_PIECES = frozenset("KABNRCPkabnrcp")
 
 
 @dataclass(frozen=True)
@@ -36,30 +37,64 @@ def _on_own_side(red: bool, rank: int) -> bool:
     return rank <= 4 if red else rank >= 5
 
 
+def _parse_fen(fen: str) -> tuple[list[str], str, int, int]:
+    parts = fen.split()
+    if len(parts) != 6:
+        raise ValueError("xiangqi FEN must have six fields")
+    placement, turn, dash_one, dash_two, halfmove_raw, fullmove_raw = parts
+    if turn not in ("w", "b"):
+        raise ValueError("xiangqi FEN turn must be 'w' or 'b'")
+    if dash_one != "-" or dash_two != "-":
+        raise ValueError("xiangqi FEN expected '-' placeholders for castling and en passant")
+    try:
+        halfmove = int(halfmove_raw)
+        fullmove = int(fullmove_raw)
+    except ValueError:
+        raise ValueError("xiangqi FEN counters must be integers") from None
+    if halfmove < 0 or fullmove < 0:
+        raise ValueError("xiangqi FEN counters must be non-negative")
+    rows = placement.split("/")
+    if len(rows) != 10:
+        raise ValueError("xiangqi FEN must have ten ranks")
+    board = ["."] * 90
+    for row_index, row in enumerate(rows):
+        rank = 9 - row_index
+        file = 0
+        for token in row:
+            if token in "123456789":
+                file += int(token)
+            elif token in _PIECES:
+                if not 0 <= file < 9:
+                    raise ValueError("xiangqi FEN rank is too wide")
+                board[rank * 9 + file] = token
+                file += 1
+            else:
+                raise ValueError(f"invalid xiangqi FEN token: {token!r}")
+        if file != 9:
+            raise ValueError("xiangqi FEN rank must have nine files")
+    if board.count("K") != 1 or board.count("k") != 1:
+        raise ValueError("xiangqi FEN needs exactly one general per side")
+    return board, turn, halfmove, fullmove
+
+
 class XiangqiPosition:
     """Deterministic Chinese chess rules and position history for one match."""
 
     def __init__(self) -> None:
-        rows = INITIAL_FEN.split(" ")[0].split("/")
-        if len(rows) != 10:
-            raise ValueError("initial xiangqi FEN must have ten ranks")
-        self._board = ["."] * 90
-        for row_index, row in enumerate(rows):
-            rank = 9 - row_index
-            file = 0
-            for token in row:
-                if token.isdigit():
-                    file += int(token)
-                else:
-                    if not 0 <= file < 9:
-                        raise ValueError("initial xiangqi FEN rank is too wide")
-                    self._board[rank * 9 + file] = token
-                    file += 1
-            if file != 9:
-                raise ValueError("initial xiangqi FEN rank must have nine files")
-        self._turn = "w"
-        self._halfmove = 0
-        self._fullmove = 1
+        self._initialize(INITIAL_FEN)
+
+    @classmethod
+    def from_fen(cls, fen: str) -> XiangqiPosition:
+        position = cls.__new__(cls)
+        position._initialize(fen)
+        return position
+
+    def _initialize(self, fen: str) -> None:
+        board, turn, halfmove, fullmove = _parse_fen(fen)
+        self._board = board
+        self._turn = turn
+        self._halfmove = halfmove
+        self._fullmove = fullmove
         self._history: list[_MoveRecord] = []
         self._keys = [self._position_key()]
         self._result: Adjudication | None = None
@@ -107,92 +142,13 @@ class XiangqiPosition:
         turn = "w" if self._turn == "w" else "b"
         return f"{self._placement()} {turn} - - {self._halfmove} {self._fullmove}"
 
-    @staticmethod
-    def _count_between(board: list[str], sr: int, sc: int, tr: int, tc: int) -> int:
-        if sr == tr:
-            step_c = 1 if tc > sc else -1
-            return sum(board[sr * 9 + c] != "." for c in range(sc + step_c, tc, step_c))
-        if sc == tc:
-            step_r = 1 if tr > sr else -1
-            return sum(board[r * 9 + sc] != "." for r in range(sr + step_r, tr, step_r))
-        return -1
+    def _piece_targets(self, board: list[str], sr: int, sc: int) -> list[tuple[int, int]]:
+        """Single geometry source for legal moves and attack detection.
 
-    def _piece_attacks(
-        self,
-        board: list[str],
-        sr: int,
-        sc: int,
-        tr: int,
-        tc: int,
-        *,
-        by_red: bool,
-    ) -> bool:
-        piece = board[sr * 9 + sc]
-        if piece == "." or piece.isupper() != by_red:
-            return False
-        kind = piece.upper()
-        dr = tr - sr
-        dc = tc - sc
-        if kind == "K":
-            if abs(dr) + abs(dc) == 1 and _in_palace(by_red, tr, tc):
-                return True
-            return dc == 0 and dr != 0 and self._count_between(board, sr, sc, tr, tc) == 0
-        if kind == "A":
-            return abs(dr) == 1 and abs(dc) == 1 and _in_palace(by_red, tr, tc)
-        if kind == "B":
-            if abs(dr) != 2 or abs(dc) != 2 or not _on_own_side(by_red, tr):
-                return False
-            eye = board[((sr + tr) // 2) * 9 + (sc + tc) // 2]
-            return eye == "."
-        if kind == "N":
-            if not ((abs(dr) == 2 and abs(dc) == 1) or (abs(dr) == 1 and abs(dc) == 2)):
-                return False
-            if abs(dr) == 2:
-                leg_r, leg_c = sr + dr // 2, sc
-            else:
-                leg_r, leg_c = sr, sc + dc // 2
-            return board[leg_r * 9 + leg_c] == "."
-        if kind == "R":
-            return (
-                (dr == 0 or dc == 0)
-                and (dr != 0 or dc != 0)
-                and self._count_between(board, sr, sc, tr, tc) == 0
-            )
-        if kind == "C":
-            return (
-                (dr == 0 or dc == 0)
-                and (dr != 0 or dc != 0)
-                and self._count_between(board, sr, sc, tr, tc) == 1
-            )
-        if kind == "P":
-            if by_red:
-                if dr == 1 and dc == 0:
-                    return True
-                return sr >= 5 and dr == 0 and abs(dc) == 1
-            if dr == -1 and dc == 0:
-                return True
-            return sr <= 4 and dr == 0 and abs(dc) == 1
-        return False
-
-    def _in_check(self, board: list[str], side: str) -> bool:
-        king = "K" if side == "w" else "k"
-        try:
-            sq = board.index(king)
-        except ValueError:
-            return False
-        kr, kc = divmod(sq, 9)
-        for sr in range(10):
-            for sc in range(9):
-                piece = board[sr * 9 + sc]
-                if piece == ".":
-                    continue
-                if piece.isupper() != (side == "b"):
-                    continue
-                if self._piece_attacks(board, sr, sc, kr, kc, by_red=(side == "b")):
-                    return True
-        return False
-
-    def _pseudo_targets(self, board: list[str], sr: int, sc: int) -> list[tuple[int, int]]:
+        Targets include any enemy piece, including the opposing general, so
+        check detection can reuse the same movement rules. King capture is
+        filtered by legal-move generation, never by this geometry.
+        """
         piece = board[sr * 9 + sc]
         if piece == ".":
             return []
@@ -207,7 +163,7 @@ class XiangqiPosition:
             if target == ".":
                 targets.append((rank, file))
                 return True
-            if target.isupper() != red and target.upper() != "K":
+            if target.isupper() != red:
                 targets.append((rank, file))
             return False
 
@@ -216,6 +172,16 @@ class XiangqiPosition:
                 nr, nc = sr + dr, sc + dc
                 if _in_palace(red, nr, nc):
                     add(nr, nc)
+            enemy_king = "k" if red else "K"
+            for step in (-1, 1):
+                nr = sr + step
+                while _inside(nr, sc):
+                    target = board[nr * 9 + sc]
+                    if target != ".":
+                        if target == enemy_king and (nr, sc) not in targets:
+                            targets.append((nr, sc))
+                        break
+                    nr += step
         elif kind == "A":
             for dr, dc in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
                 nr, nc = sr + dr, sc + dc
@@ -249,11 +215,10 @@ class XiangqiPosition:
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 nr, nc = sr + dr, sc + dc
                 while _inside(nr, nc):
-                    if add(nr, nc):
-                        nr += dr
-                        nc += dc
-                        continue
-                    break
+                    if not add(nr, nc):
+                        break
+                    nr += dr
+                    nc += dc
         elif kind == "C":
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 nr, nc = sr + dr, sc + dc
@@ -266,7 +231,7 @@ class XiangqiPosition:
                         else:
                             screens = 1
                     elif target != ".":
-                        if target.isupper() != red and target.upper() != "K":
+                        if target.isupper() != red:
                             targets.append((nr, nc))
                         break
                     nr += dr
@@ -280,14 +245,32 @@ class XiangqiPosition:
                 add(sr, sc + 1)
         return targets
 
+    def _in_check(self, board: list[str], side: str) -> bool:
+        king = "K" if side == "w" else "k"
+        try:
+            sq = board.index(king)
+        except ValueError:
+            return False
+        kr, kc = divmod(sq, 9)
+        for sr in range(10):
+            for sc in range(9):
+                piece = board[sr * 9 + sc]
+                if piece == "." or piece.isupper() != (side == "b"):
+                    continue
+                if (kr, kc) in self._piece_targets(board, sr, sc):
+                    return True
+        return False
+
     def _legal_targets(self, board: list[str], sr: int, sc: int) -> list[tuple[int, int]]:
         piece = board[sr * 9 + sc]
         if piece == ".":
             return []
         side = "w" if piece.isupper() else "b"
         legal: list[tuple[int, int]] = []
-        for tr, tc in self._pseudo_targets(board, sr, sc):
+        for tr, tc in self._piece_targets(board, sr, sc):
             target_index = tr * 9 + tc
+            if board[target_index].upper() == "K":
+                continue
             source_index = sr * 9 + sc
             captured = board[target_index]
             board[target_index] = piece
