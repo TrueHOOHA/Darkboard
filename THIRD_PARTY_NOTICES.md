@@ -1,5 +1,7 @@
 # Third-party notices
 
+Darkboard 项目整体采用 [MIT + No Capture License (MITNC-1.1)](LICENSE)；下列第三方界面组件仍遵循各自许可条款：
+
 Darkboard 的本地 HTML 控制台使用并适配了以下 designs.here 免费界面组件：
 
 - **Side nav**：导航结构、样式与交互，<https://designs.here/designs/side-nav/>

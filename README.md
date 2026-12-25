@@ -1,5 +1,7 @@
 # Darkboard · 暗弈
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 Darkboard 是一个 AI 综合能力评测项目，用**纯文字盲棋的胜、和、负**评价 AI。评分反映规则遵循、状态记忆、文字理解与决策的综合表现，不提供着法质量分，也不把结果伪装成四项能力的独立诊断。
 
 当前支持国际象棋与中国象棋。所有用户操作都在本地 HTML Web Console 中完成：配置 AI、选择棋种启动对局、校准参考池、评测候选 AI、查看独立评分排行榜、实时观战和回放。围棋尚未接入规则与评分，只在排行榜中保留“暂无评分”占位。
@@ -147,6 +149,10 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 ```
 
 测试只使用模拟玩家与 `httpx.MockTransport`，不会调用付费模型。浏览器测试通过 Playwright 驱动本机 Microsoft Edge；其他平台可调整浏览器 fixture 后运行。
+
+## 许可
+
+本项目采用 [MIT + No Capture License (MITNC-1.1)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)，许可证全文见根目录 [`LICENSE`](LICENSE)，版权声明为 `Copyright (c) 2026 Heng Liu`。MITNC-1.1 是 source-available 许可而非 OSI 开源许可：一般使用、修改、分发与商业使用均被允许，但按许可证第 2 条对 Excluded Party 及其关联方保留权利并禁止其抓取、训练、评测、蒸馏等使用；`NC` 指 **No Capture**，不是 NonCommercial。第三方界面组件的许可说明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 项目文档
 
