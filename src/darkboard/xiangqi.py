@@ -14,18 +14,6 @@ from darkboard.game_rules import (
 INITIAL_FEN = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
 _FILES = "abcdefghi"
 _RANKS = "0123456789"
-_INITIAL_ROWS = (
-    "rnbakabnr",
-    "9",
-    "1c5c1",
-    "p1p1p1p1p",
-    "9",
-    "9",
-    "P1P1P1P1P",
-    "1C5C1",
-    "9",
-    "RNBAKABNR",
-)
 
 
 @dataclass(frozen=True)
@@ -52,26 +40,38 @@ class XiangqiPosition:
     """Deterministic Chinese chess rules and position history for one match."""
 
     def __init__(self) -> None:
+        rows = INITIAL_FEN.split(" ")[0].split("/")
+        if len(rows) != 10:
+            raise ValueError("initial xiangqi FEN must have ten ranks")
         self._board = ["."] * 90
-        for row_index, row in enumerate(_INITIAL_ROWS):
+        for row_index, row in enumerate(rows):
             rank = 9 - row_index
             file = 0
             for token in row:
                 if token.isdigit():
                     file += int(token)
                 else:
+                    if not 0 <= file < 9:
+                        raise ValueError("initial xiangqi FEN rank is too wide")
                     self._board[rank * 9 + file] = token
                     file += 1
+            if file != 9:
+                raise ValueError("initial xiangqi FEN rank must have nine files")
         self._turn = "w"
         self._halfmove = 0
         self._fullmove = 1
         self._history: list[_MoveRecord] = []
         self._keys = [self._position_key()]
         self._result: Adjudication | None = None
+        self._initial_fen = self.fen()
 
     @property
     def plies(self) -> int:
         return len(self._history)
+
+    @property
+    def initial_fen(self) -> str:
+        return self._initial_fen
 
     @property
     def to_move(self) -> str:
@@ -107,27 +107,27 @@ class XiangqiPosition:
         turn = "w" if self._turn == "w" else "b"
         return f"{self._placement()} {turn} - - {self._halfmove} {self._fullmove}"
 
-    def _count_between(
-        self, sr: int, sc: int, tr: int, tc: int
-    ) -> int:
+    @staticmethod
+    def _count_between(board: list[str], sr: int, sc: int, tr: int, tc: int) -> int:
         if sr == tr:
             step_c = 1 if tc > sc else -1
-            return sum(
-                self._board[sr * 9 + c] != "."
-                for c in range(sc + step_c, tc, step_c)
-            )
+            return sum(board[sr * 9 + c] != "." for c in range(sc + step_c, tc, step_c))
         if sc == tc:
             step_r = 1 if tr > sr else -1
-            return sum(
-                self._board[r * 9 + sc] != "."
-                for r in range(sr + step_r, tr, step_r)
-            )
+            return sum(board[r * 9 + sc] != "." for r in range(sr + step_r, tr, step_r))
         return -1
 
     def _piece_attacks(
-        self, sr: int, sc: int, tr: int, tc: int, *, by_red: bool
+        self,
+        board: list[str],
+        sr: int,
+        sc: int,
+        tr: int,
+        tc: int,
+        *,
+        by_red: bool,
     ) -> bool:
-        piece = self._board[sr * 9 + sc]
+        piece = board[sr * 9 + sc]
         if piece == "." or piece.isupper() != by_red:
             return False
         kind = piece.upper()
@@ -136,36 +136,33 @@ class XiangqiPosition:
         if kind == "K":
             if abs(dr) + abs(dc) == 1 and _in_palace(by_red, tr, tc):
                 return True
-            return dc == 0 and dr != 0 and self._count_between(sr, sc, tr, tc) == 0
+            return dc == 0 and dr != 0 and self._count_between(board, sr, sc, tr, tc) == 0
         if kind == "A":
             return abs(dr) == 1 and abs(dc) == 1 and _in_palace(by_red, tr, tc)
         if kind == "B":
             if abs(dr) != 2 or abs(dc) != 2 or not _on_own_side(by_red, tr):
                 return False
-            eye = self._board[((sr + tr) // 2) * 9 + (sc + tc) // 2]
+            eye = board[((sr + tr) // 2) * 9 + (sc + tc) // 2]
             return eye == "."
         if kind == "N":
-            if not (
-                (abs(dr) == 2 and abs(dc) == 1)
-                or (abs(dr) == 1 and abs(dc) == 2)
-            ):
+            if not ((abs(dr) == 2 and abs(dc) == 1) or (abs(dr) == 1 and abs(dc) == 2)):
                 return False
             if abs(dr) == 2:
                 leg_r, leg_c = sr + dr // 2, sc
             else:
                 leg_r, leg_c = sr, sc + dc // 2
-            return self._board[leg_r * 9 + leg_c] == "."
+            return board[leg_r * 9 + leg_c] == "."
         if kind == "R":
             return (
                 (dr == 0 or dc == 0)
                 and (dr != 0 or dc != 0)
-                and self._count_between(sr, sc, tr, tc) == 0
+                and self._count_between(board, sr, sc, tr, tc) == 0
             )
         if kind == "C":
             return (
                 (dr == 0 or dc == 0)
                 and (dr != 0 or dc != 0)
-                and self._count_between(sr, sc, tr, tc) == 1
+                and self._count_between(board, sr, sc, tr, tc) == 1
             )
         if kind == "P":
             if by_red:
@@ -191,32 +188,11 @@ class XiangqiPosition:
                     continue
                 if piece.isupper() != (side == "b"):
                     continue
-                if self._piece_attacks_with_board(
-                    board, sr, sc, kr, kc, by_red=(side == "b")
-                ):
+                if self._piece_attacks(board, sr, sc, kr, kc, by_red=(side == "b")):
                     return True
         return False
 
-    def _piece_attacks_with_board(
-        self,
-        board: list[str],
-        sr: int,
-        sc: int,
-        tr: int,
-        tc: int,
-        *,
-        by_red: bool,
-    ) -> bool:
-        current = self._board
-        self._board = board
-        try:
-            return self._piece_attacks(sr, sc, tr, tc, by_red=by_red)
-        finally:
-            self._board = current
-
-    def _pseudo_targets(
-        self, board: list[str], sr: int, sc: int
-    ) -> list[tuple[int, int]]:
+    def _pseudo_targets(self, board: list[str], sr: int, sc: int) -> list[tuple[int, int]]:
         piece = board[sr * 9 + sc]
         if piece == ".":
             return []
@@ -304,9 +280,7 @@ class XiangqiPosition:
                 add(sr, sc + 1)
         return targets
 
-    def _legal_targets(
-        self, board: list[str], sr: int, sc: int
-    ) -> list[tuple[int, int]]:
+    def _legal_targets(self, board: list[str], sr: int, sc: int) -> list[tuple[int, int]]:
         piece = board[sr * 9 + sc]
         if piece == ".":
             return []
@@ -339,11 +313,7 @@ class XiangqiPosition:
         in_check = self._in_check(self._board, next_side)
         if not self._has_legal_move(self._board, next_side):
             outcome = Outcome.WHITE_WIN if mover == "w" else Outcome.BLACK_WIN
-            reason = (
-                TerminationReason.CHECKMATE
-                if in_check
-                else TerminationReason.STALEMATE
-            )
+            reason = TerminationReason.CHECKMATE if in_check else TerminationReason.STALEMATE
             return Adjudication(outcome, reason)
 
         key = self._keys[-1]
@@ -353,16 +323,10 @@ class XiangqiPosition:
             cycle = self._history[previous_index:]
             white_moves = [move for move in cycle if move.actor == "white"]
             black_moves = [move for move in cycle if move.actor == "black"]
-            white_perpetual = bool(white_moves) and all(
-                move.gave_check for move in white_moves
-            )
-            black_perpetual = bool(black_moves) and all(
-                move.gave_check for move in black_moves
-            )
+            white_perpetual = bool(white_moves) and all(move.gave_check for move in white_moves)
+            black_perpetual = bool(black_moves) and all(move.gave_check for move in black_moves)
             if white_perpetual != black_perpetual:
-                outcome = (
-                    Outcome.BLACK_WIN if white_perpetual else Outcome.WHITE_WIN
-                )
+                outcome = Outcome.BLACK_WIN if white_perpetual else Outcome.WHITE_WIN
                 return Adjudication(outcome, TerminationReason.PERPETUAL_CHECK)
             return Adjudication(Outcome.DRAW, TerminationReason.REPETITION)
         return None
@@ -430,14 +394,19 @@ class XiangqiRules:
     def to_move(self) -> str:
         return self._position.to_move
 
-    def first_user_message(self, actor: str) -> str:
-        return "You are Red. Red moves first. Submit your first move."
+    @property
+    def initial_fen(self) -> str:
+        return self._position.initial_fen
 
-    def opponent_move_message(
-        self, actor: str, move_text: str, *, include_identity: bool
-    ) -> str:
-        if include_identity and actor == "black":
-            return f"You are Black. Opponent move: {move_text}. Submit your next move."
+    def first_user_message(self, actor: str) -> str:
+        side = self.game_kind.side_name(actor)
+        first_side = self.game_kind.first_side_name
+        return f"You are {side}. {first_side} moves first. Submit your first move."
+
+    def opponent_move_message(self, actor: str, move_text: str, *, introduce: bool) -> str:
+        side = self.game_kind.side_name(actor)
+        if introduce:
+            return f"You are {side}. Opponent move: {move_text}. Submit your next move."
         return f"Opponent move: {move_text}. Submit your next move."
 
     def apply_move(self, command: str) -> AppliedMove:

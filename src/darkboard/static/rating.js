@@ -41,8 +41,7 @@ if (calibrationDialog) {
       player_ids: values.getAll("player_ids"),
     }),
     onSuccess: (body) => {
-      const param = body.version.game_kind === "xiangqi" ? "xiangqi_version" : "chess_version";
-      window.location.href = `/?${param}=${body.version.id}`;
+      updateQuery({ [`${body.version.game_kind}_version`]: body.version.id });
     },
     fallbackError: "无法启动校准",
   });

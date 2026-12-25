@@ -235,9 +235,7 @@ def test_duplicate_scope_is_per_rating_version_and_free_namespace(
 
     start_calibration(page, live_server, "v2", ["Twin A", "Twin B"])
     expect(page.locator("#rating-table tbody tr")).to_have_count(2, timeout=15000)
-    effective_metric = page.locator(
-        '[data-summary-kind="chess"] [data-summary-effective]'
-    )
+    effective_metric = page.locator('[data-summary-kind="chess"] [data-summary-effective]')
     expect(effective_metric).to_have_text("2")
 
     page.goto(f"{live_server}/matches")
@@ -343,7 +341,7 @@ def test_console_transcript_download_carries_metadata_and_terminal_result(
     matching_row = None
     for index in range(rows.count()):
         candidate = rows.nth(index)
-        if candidate.locator("td").nth(1).inner_text().strip() == "Meta White":
+        if candidate.locator("a.match-player").first.inner_text().strip() == "Meta White":
             matching_row = candidate
             break
     assert matching_row is not None
@@ -631,9 +629,7 @@ def test_restart_invalidates_running_calibration_and_preserves_valid_evidence(
         page.goto(url2)
         expect(page.locator("#rating-table tbody tr")).to_have_count(3, timeout=10000)
         assert page.locator("#rating-data").get_attribute("data-rating-running") is None
-        effective_metric = page.locator(
-            '[data-summary-kind="chess"] [data-summary-effective]'
-        )
+        effective_metric = page.locator('[data-summary-kind="chess"] [data-summary-effective]')
         expect(effective_metric).to_have_text("3")
         rows = page.locator("#rating-table tbody tr")
         row_a = rows.filter(has_text="Restart A")
@@ -842,9 +838,7 @@ def test_graceful_shutdown_cancels_running_match_with_single_terminal_record(
 
 
 @pytest.mark.browser
-def test_xiangqi_match_board_replay_dialogues_and_transcript(
-    page: Page, live_server: str
-) -> None:
+def test_xiangqi_match_board_replay_dialogues_and_transcript(page: Page, live_server: str) -> None:
     configure_mock(page, live_server, "XQ Red", "h2e2")
     configure_mock(page, live_server, "XQ Black", "resign")
     start_paired_match(page, live_server, "XQ Red", "XQ Black", game_kind="xiangqi")
@@ -856,7 +850,9 @@ def test_xiangqi_match_board_replay_dialogues_and_transcript(
     expect(page.get_by_text("黑方胜", exact=True)).to_have_count(1)
 
     winning_row = page.locator("tbody tr").filter(has_text="红方胜")
-    assert winning_row.locator("td").nth(1).inner_text().strip() == "XQ Red"
+    assert winning_row.locator("a.match-player").first.inner_text().strip() == "XQ Red"
+    expect(winning_row).to_contain_text("红方")
+    expect(winning_row).to_contain_text("黑方")
     match_id = winning_row.get_attribute("data-match-id")
     assert match_id
 
@@ -864,6 +860,16 @@ def test_xiangqi_match_board_replay_dialogues_and_transcript(
     expect(page.get_by_role("heading", name="盲棋对局")).to_be_visible()
     expect(page.locator("#match-detail")).to_have_attribute("data-game-kind", "xiangqi")
     expect(page.locator(".board-square")).to_have_count(90)
+    grid_columns = page.locator("#chessboard").evaluate(
+        "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+    )
+    assert grid_columns == 9
+    board_metrics = page.locator("#chessboard").evaluate(
+        "element => ({ aspect: getComputedStyle(element).aspectRatio, "
+        "width: element.getBoundingClientRect().width })"
+    )
+    assert board_metrics["aspect"].replace(" ", "") == "9/10"
+    assert board_metrics["width"] <= 561
     expect(page.locator('[data-square="e2"]')).to_have_text("炮")
     expect(page.locator('[data-square="h2"]')).to_have_text("")
     expect(page.locator('[data-square="e9"]')).to_have_text("将")
@@ -879,9 +885,7 @@ def test_xiangqi_match_board_replay_dialogues_and_transcript(
     page.get_by_role("button", name="红方实际文字").click()
     expect(page.locator("#dialogue-view")).to_contain_text("You are Red. Red moves first.")
     page.get_by_role("button", name="黑方实际文字").click()
-    expect(page.locator("#dialogue-view")).to_contain_text(
-        "You are Black. Opponent move: h2e2."
-    )
+    expect(page.locator("#dialogue-view")).to_contain_text("You are Black. Opponent move: h2e2.")
     expect(page.locator("#dialogue-view")).not_to_contain_text("rnbakabnr/")
 
     page.get_by_role("button", name="翻转棋盘").click()
@@ -894,6 +898,20 @@ def test_xiangqi_match_board_replay_dialogues_and_transcript(
     expect(page.locator("#turn-indicator")).to_have_text("红方行动")
     page.get_by_role("button", name="下一步").click()
     expect(page.locator('[data-square="e2"]')).to_have_text("炮")
+    page.locator("#replay-position").evaluate(
+        "element => { element.value = '0'; "
+        "element.dispatchEvent(new Event('input', { bubbles: true })); }"
+    )
+    expect(page.locator('[data-square="h2"]')).to_have_text("炮")
+    page.locator("#replay-position").evaluate(
+        "element => { element.value = '1'; "
+        "element.dispatchEvent(new Event('input', { bubbles: true })); }"
+    )
+    expect(page.locator('[data-square="e2"]')).to_have_text("炮")
+    expect(page.get_by_role("combobox", name="回放速度")).to_be_visible()
+    page.get_by_role("button", name="播放").click()
+    expect(page.locator("#play-replay")).to_have_text("暂停")
+    expect(page.locator("#play-replay")).to_have_text("播放", timeout=3000)
 
     lines = download_transcript_lines(page)
     metadata = lines[0]
@@ -945,12 +963,8 @@ def test_xiangqi_calibration_evaluation_matrix_and_go_placeholder(
     assert (rating_a + rating_b) / 2 == pytest.approx(1500.0, abs=0.01)
     expect(cell_a.locator("[data-effective-games]")).to_have_text("2")
     expect(cell_b.locator("[data-effective-games]")).to_have_text("2")
-    expect(page.locator('[data-summary-kind="xiangqi"] [data-summary-effective]')).to_have_text(
-        "2"
-    )
-    expect(page.locator('[data-summary-kind="chess"] [data-summary-effective]')).to_have_text(
-        "0"
-    )
+    expect(page.locator('[data-summary-kind="xiangqi"] [data-summary-effective]')).to_have_text("2")
+    expect(page.locator('[data-summary-kind="chess"] [data-summary-effective]')).to_have_text("0")
 
     page.get_by_role("button", name="评测候选 AI").click()
     dialog = page.get_by_role("dialog", name="评测候选 AI")
@@ -998,16 +1012,10 @@ def test_two_games_show_independent_scores_side_by_side_and_allow_same_version_n
     start_calibration(page, live_server, "v1", ["Chess A", "Chess B"])
 
     expect(page.locator("#rating-table tbody tr")).to_have_count(4, timeout=15000)
-    expect(page.locator('td[data-cell-kind="chess"] [data-rating]')).to_have_count(
-        2, timeout=15000
-    )
-    chess_version_id = page.locator(
-        '.version-selector[data-param="chess_version"]'
-    ).input_value()
+    expect(page.locator('td[data-cell-kind="chess"] [data-rating]')).to_have_count(2, timeout=15000)
+    chess_version_id = page.locator('.version-selector[data-param="chess_version"]').input_value()
 
-    start_calibration(
-        page, live_server, "v1", ["Xiangqi A", "Xiangqi B"], game_kind="xiangqi"
-    )
+    start_calibration(page, live_server, "v1", ["Xiangqi A", "Xiangqi B"], game_kind="xiangqi")
     expect(page.locator('td[data-cell-kind="xiangqi"] [data-rating]')).to_have_count(
         2, timeout=15000
     )
@@ -1021,6 +1029,28 @@ def test_two_games_show_independent_scores_side_by_side_and_allow_same_version_n
     assert chess_version_id != xiangqi_version_id
     assert f"xiangqi_version={xiangqi_version_id}" in page.url
 
+    start_calibration(page, live_server, "v2", ["Xiangqi A", "Xiangqi B"], game_kind="xiangqi")
+    expect(page.locator('[data-summary-kind="xiangqi"]')).to_contain_text("v2")
+    expect(page.locator('[data-summary-kind="xiangqi"]')).to_contain_text(
+        "参考分已冻结", timeout=15000
+    )
+    expect(page.locator('td[data-cell-kind="xiangqi"] [data-rating]')).to_have_count(
+        2, timeout=15000
+    )
+    xiangqi_v2_id = page.locator('.version-selector[data-param="xiangqi_version"]').input_value()
+    assert xiangqi_v2_id != xiangqi_version_id
+
+    page.goto(
+        f"{live_server}/?chess_version={chess_version_id}&xiangqi_version={xiangqi_v2_id}&sort=name"
+    )
+    with page.expect_navigation(wait_until="load"):
+        page.locator('.version-selector[data-param="xiangqi_version"]').select_option(
+            xiangqi_version_id
+        )
+    assert f"chess_version={chess_version_id}" in page.url
+    assert f"xiangqi_version={xiangqi_version_id}" in page.url
+    assert "sort=name" in page.url
+
     chess_b = page.locator("#rating-table tbody tr").filter(has_text="Chess B")
     xiangqi_b = page.locator("#rating-table tbody tr").filter(has_text="Xiangqi B")
     expect(chess_b.locator('td[data-cell-kind="chess"]')).to_contain_text("参考")
@@ -1029,15 +1059,20 @@ def test_two_games_show_independent_scores_side_by_side_and_allow_same_version_n
     expect(xiangqi_b.locator('td[data-cell-kind="chess"]')).to_have_text("暂无评分")
     for row_index in range(4):
         expect(
-            page.locator("#rating-table tbody tr")
-            .nth(row_index)
-            .locator('td[data-cell-kind="go"]')
+            page.locator("#rating-table tbody tr").nth(row_index).locator('td[data-cell-kind="go"]')
         ).to_have_text("暂无评分")
 
+    expect(page.locator("#rating-table tbody tr").first).to_contain_text("Chess A")
+    with page.expect_navigation(wait_until="load"):
+        page.locator("#rating-sort").select_option("chess")
+    expect(page.locator("#rating-table tbody tr").first).to_contain_text("Chess B")
     with page.expect_navigation(wait_until="load"):
         page.locator("#rating-sort").select_option("xiangqi")
     expect(page).to_have_url(re.compile(r".*sort=xiangqi.*"))
     expect(page.locator("#rating-table tbody tr").first).to_contain_text("Xiangqi B")
+    with page.expect_navigation(wait_until="load"):
+        page.locator("#rating-sort").select_option("name")
+    expect(page.locator("#rating-table tbody tr").first).to_contain_text("Chess A")
 
     page.goto(f"{live_server}/?version={chess_version_id}")
     expect(page.locator('.version-selector[data-param="chess_version"]')).to_have_value(
@@ -1047,9 +1082,116 @@ def test_two_games_show_independent_scores_side_by_side_and_allow_same_version_n
 
 
 @pytest.mark.browser
-def test_match_api_validates_game_kind_and_defaults_to_chess(
+def test_calibrating_xiangqi_version_shows_calibrating_and_auto_refreshes(
     page: Page, live_server: str
 ) -> None:
+    configure_mock(page, live_server, "Slow Ref A", "wait:2\nresign")
+    configure_mock(page, live_server, "Slow Ref B", "wait:2\nresign")
+    start_calibration(
+        page, live_server, "v-slow", ["Slow Ref A", "Slow Ref B"], game_kind="xiangqi"
+    )
+
+    expect(page.locator('[data-summary-kind="xiangqi"]')).to_contain_text("校准中")
+    assert page.locator("#rating-data").get_attribute("data-rating-running") == ""
+    expect(page.locator('td[data-cell-kind="xiangqi"]').filter(has_text="校准中")).to_have_count(2)
+    expect(page.locator('td[data-cell-kind="xiangqi"] [data-rating]')).to_have_count(
+        2, timeout=15000
+    )
+    expect(page.locator('[data-summary-kind="xiangqi"]')).to_contain_text("参考分已冻结")
+
+
+@pytest.mark.browser
+def test_evaluation_dialog_filters_candidates_when_switching_versions(
+    page: Page, live_server: str
+) -> None:
+    configure_mock(page, live_server, "Pool A", "resign")
+    configure_mock(page, live_server, "Pool B", "resign")
+    configure_mock(page, live_server, "Pool C", "resign")
+    start_calibration(page, live_server, "pool-ab", ["Pool A", "Pool B"], game_kind="xiangqi")
+    expect(page.locator('td[data-cell-kind="xiangqi"] [data-rating]')).to_have_count(
+        2, timeout=15000
+    )
+    start_calibration(page, live_server, "pool-bc", ["Pool B", "Pool C"], game_kind="xiangqi")
+    expect(page.locator('[data-summary-kind="xiangqi"]')).to_contain_text("pool-bc")
+    expect(page.locator('[data-summary-kind="xiangqi"]')).to_contain_text(
+        "参考分已冻结", timeout=15000
+    )
+    expect(page.locator('td[data-cell-kind="xiangqi"] [data-rating]')).to_have_count(
+        2, timeout=15000
+    )
+
+    page.get_by_role("button", name="评测候选 AI").click()
+    dialog = page.get_by_role("dialog", name="评测候选 AI")
+    version_select = dialog.get_by_label("评分版本")
+    expect(version_select).to_contain_text("中国象棋 · pool-ab")
+    expect(version_select).to_contain_text("中国象棋 · pool-bc")
+    version_select.select_option(label="中国象棋 · pool-ab")
+    expect(dialog.get_by_label("候选 AI").locator("option")).to_have_count(1)
+    expect(dialog.get_by_label("候选 AI")).to_contain_text("Pool C")
+    version_select.select_option(label="中国象棋 · pool-bc")
+    expect(dialog.get_by_label("候选 AI").locator("option")).to_have_count(1)
+    expect(dialog.get_by_label("候选 AI")).to_contain_text("Pool A")
+
+
+@pytest.mark.browser
+def test_leaderboard_renders_rating_without_confidence_interval(page: Page, tmp_path: Path) -> None:
+    from darkboard.rating import RatingEstimate
+    from darkboard.store import Store
+
+    data_dir = tmp_path / "var"
+    store = Store(data_dir)
+    try:
+        players = []
+        for name in ("No CI A", "No CI B"):
+            players.append(
+                store.players.create(
+                    name=name,
+                    provider="mock",
+                    model="scripted-v1",
+                    base_url="https://api.openai.com/v1",
+                    temperature=0.0,
+                    max_tokens=256,
+                    script="resign",
+                )
+            )
+        version = store.ratings.create_version(
+            name="v1", player_ids=[player.id for player in players]
+        )
+        store.ratings.save_reference_ratings(
+            version.id,
+            {
+                players[0].id: RatingEstimate(
+                    player_id=players[0].id,
+                    rating=1510.0,
+                    ci_low=None,
+                    ci_high=None,
+                    effective_games=2,
+                    duplicate_games=0,
+                ),
+                players[1].id: RatingEstimate(
+                    player_id=players[1].id,
+                    rating=1490.0,
+                    ci_low=None,
+                    ci_high=None,
+                    effective_games=2,
+                    duplicate_games=0,
+                ),
+            },
+        )
+    finally:
+        store.close()
+
+    with app_server(data_dir) as url:
+        response = page.request.get(url)
+        assert response.ok
+        page.goto(url)
+        row = page.locator("#rating-table tbody tr").filter(has_text="No CI A")
+        expect(row.locator('td[data-cell-kind="chess"]')).to_contain_text("1510.0")
+        expect(row.locator('td[data-cell-kind="chess"]')).to_contain_text("—")
+
+
+@pytest.mark.browser
+def test_match_api_validates_game_kind_and_defaults_to_chess(page: Page, live_server: str) -> None:
     configure_mock(page, live_server, "Api White", "resign")
     configure_mock(page, live_server, "Api Black", "e2e4")
     page.goto(live_server)
@@ -1060,9 +1202,7 @@ def test_match_api_validates_game_kind_and_defaults_to_chess(
 
     bad_kind = page.request.post(
         f"{live_server}/api/matches",
-        data=json.dumps(
-            {"white_id": white_id, "black_id": black_id, "game_kind": "go"}
-        ),
+        data=json.dumps({"white_id": white_id, "black_id": black_id, "game_kind": "go"}),
         headers={"Content-Type": "application/json"},
     )
     assert bad_kind.status == 422
@@ -1095,14 +1235,10 @@ def test_match_api_validates_game_kind_and_defaults_to_chess(
 
 
 @pytest.mark.browser
-def test_xiangqi_running_match_streams_board_updates(
-    page: Page, live_server: str
-) -> None:
+def test_xiangqi_running_match_streams_board_updates(page: Page, live_server: str) -> None:
     configure_mock(page, live_server, "Live XQ Red", "wait:2\nresign")
     configure_mock(page, live_server, "Live XQ Black", "wait:2\nresign")
-    start_paired_match(
-        page, live_server, "Live XQ Red", "Live XQ Black", game_kind="xiangqi"
-    )
+    start_paired_match(page, live_server, "Live XQ Red", "Live XQ Black", game_kind="xiangqi")
     running_row = page.locator("tbody tr").filter(has_text="进行中").first
     match_id = running_row.get_attribute("data-match-id")
     assert match_id

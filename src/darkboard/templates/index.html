@@ -27,8 +27,7 @@
 <div class="matrix-toolbar">
   <label>排序依据<select id="rating-sort" aria-label="排序依据">
     <option value="name" {% if sort == 'name' %}selected{% endif %}>AI 名称</option>
-    <option value="chess" {% if sort == 'chess' %}selected{% endif %}>国际象棋 Elo</option>
-    <option value="xiangqi" {% if sort == 'xiangqi' %}selected{% endif %}>中国象棋 Elo</option>
+    {% for column in columns %}{% if not column.placeholder %}<option value="{{ column.compact_kind }}" {% if sort == column.compact_kind %}selected{% endif %}>{{ column.label }} Elo</option>{% endif %}{% endfor %}
   </select></label>
   <span id="version-status" class="dh-status" data-state="{{ 'wait' if rating_pending else 'live' }}">{{ '正在积累评分证据' if rating_pending else '本地数据已加载' }}</span>
 </div>
@@ -69,7 +68,7 @@
           <span class="badge">{{ '参考' if cell.entry.kind == 'reference' else '候选' }}</span>
           {% if cell.entry.rating is not none %}
           <span class="rating-value" data-rating="{{ '%.6f'|format(cell.entry.rating) }}">{{ '%.1f'|format(cell.entry.rating) }}</span>
-          <span class="cell-detail"><span class="ci-label">95% CI</span> <span class="ci-value">{{ '%.0f'|format(cell.entry.ci_low) }}–{{ '%.0f'|format(cell.entry.ci_high) }}</span></span>
+          <span class="cell-detail"><span class="ci-label">95% CI</span> {% if cell.entry.ci_low is not none and cell.entry.ci_high is not none %}<span class="ci-value">{{ '%.0f'|format(cell.entry.ci_low) }}–{{ '%.0f'|format(cell.entry.ci_high) }}</span>{% else %}<span class="ci-value">—</span>{% endif %}</span>
           {% else %}
           <span class="cell-unrated">暂无评分</span>
           {% endif %}
@@ -136,7 +135,7 @@
 <dialog id="calibration-dialog" class="dialog small-dialog" aria-label="校准 Reference Pool">
   <form id="calibration-form"><header class="dialog-header"><div><p class="eyebrow">VERSIONED REFERENCE POOL</p><h2>校准 Reference Pool</h2></div><button class="icon-button" type="button" data-close-calibration aria-label="关闭">×</button></header>
     <p class="dialog-description">所选 AI 两两进行交换先后手的对局。全部结束后批量估计 Elo，以平均分 1500 为锚点冻结；每个版本只属于所选棋种。</p>
-    <label class="standalone-field">棋种<select name="game_kind"><option value="chess">国际象棋</option><option value="xiangqi">中国象棋</option></select></label>
+    <label class="standalone-field">棋种<select name="game_kind">{% for kind in game_kinds %}<option value="{{ kind.value }}">{{ kind.label }}</option>{% endfor %}</select></label>
     <label class="standalone-field">版本名称<input name="name" required maxlength="80" value="v1"></label>
     <fieldset class="pool-selector"><legend>参考 AI</legend>{% for player in players %}<label><input type="checkbox" name="player_ids" value="{{ player.id }}" aria-label="{{ player.name }}"><span>{{ player.name }}</span><small>{{ player.model }}</small></label>{% endfor %}</fieldset>
     <p class="form-error" role="alert" hidden></p><footer class="dialog-actions"><button class="secondary-button" type="button" data-close-calibration>取消</button><button class="primary-button" type="submit">开始校准</button></footer>

@@ -14,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
 from darkboard.domain import GameKind
+from darkboard.game_rules import create_rules
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import (
     MatchOrigin,
@@ -120,9 +121,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
         columns: list[dict[str, Any]] = []
         for kind in MATRIX_GAME_KINDS:
             version = selected_version(kind)
-            entries_list = (
-                store.ratings.leaderboard(version.id) if version is not None else []
-            )
+            entries_list = store.ratings.leaderboard(version.id) if version is not None else []
             columns.append(
                 {
                     "kind": kind,
@@ -135,8 +134,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                         if version is not None
                         else 0
                     ),
-                    "calibrating": version is not None
-                    and version.status == "calibrating",
+                    "calibrating": version is not None and version.status == "calibrating",
                     "ready": version is not None and version.status == "ready",
                     "placeholder": False,
                     "param": f"{kind.value}_version",
@@ -166,9 +164,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             references = store.ratings.reference_rating_map(version.id)
             if not references:
                 continue
-            member_ids = {
-                member.id for member in store.ratings.reference_members(version.id)
-            }
+            member_ids = {member.id for member in store.ratings.reference_members(version.id)}
             evaluation_versions.append(
                 {
                     "id": version.id,
@@ -182,10 +178,9 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             )
 
         sort_param = request.query_params.get("sort", "name")
-        sort = sort_param if sort_param in ("name", "chess", "xiangqi") else "name"
-        sort_column = next(
-            (column for column in columns if column["compact_kind"] == sort), None
-        )
+        sort_values = {"name", *(kind.value for kind in MATRIX_GAME_KINDS)}
+        sort = sort_param if sort_param in sort_values else "name"
+        sort_column = next((column for column in columns if column["compact_kind"] == sort), None)
 
         def row_sort_key(player: PlayerRecord) -> tuple[int, float, str, str]:
             if sort_column is None:
@@ -218,6 +213,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             context={
                 "active": "leaderboard",
                 "players": players,
+                "game_kinds": MATRIX_GAME_KINDS,
                 "columns": columns,
                 "rows": rows,
                 "evaluation_versions": evaluation_versions,
@@ -236,6 +232,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                 "active": "matches",
                 "players": store.players.list_all(),
                 "matches": store.matches.list_all(),
+                "game_kinds": MATRIX_GAME_KINDS,
             },
         )
 
@@ -247,7 +244,11 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
         return TEMPLATES.TemplateResponse(
             request=request,
             name="match_detail.html",
-            context={"active": "matches", "match": match},
+            context={
+                "active": "matches",
+                "match": match,
+                "initial_fen": create_rules(match.game_kind).initial_fen,
+            },
         )
 
     @app.get("/matches/{match_id}/transcript", response_class=FileResponse)
@@ -358,9 +359,7 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
                 status_code=409,
                 detail="该评分版本没有可用的参考评分，请先完成有效校准或选择其他版本。",
             )
-        reference_members = {
-            member.id for member in store.ratings.reference_members(version.id)
-        }
+        reference_members = {member.id for member in store.ratings.reference_members(version.id)}
         if payload.candidate_id in reference_members:
             raise HTTPException(
                 status_code=409,

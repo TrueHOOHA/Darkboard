@@ -34,9 +34,7 @@ class Database:
             try:
                 with self._connection:
                     operation(self._connection)
-                    violations = self._connection.execute(
-                        "PRAGMA foreign_key_check"
-                    ).fetchall()
+                    violations = self._connection.execute("PRAGMA foreign_key_check").fetchall()
                     if violations:
                         raise RuntimeError(
                             f"foreign key violations after migration: {len(violations)}"

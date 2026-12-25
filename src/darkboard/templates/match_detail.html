@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}盲棋对局 · Darkboard{% endblock %}
 {% block content %}
-<div id="match-detail" data-match-id="{{ match.id }}" data-match-status="{{ match.status }}" data-game-kind="{{ match.game_kind.value }}" data-first-side="{{ match.game_kind.first_side_label }}" data-second-side="{{ match.game_kind.second_side_label }}">
+<div id="match-detail" data-match-id="{{ match.id }}" data-match-status="{{ match.status }}" data-game-kind="{{ match.game_kind.value }}" data-first-side="{{ match.game_kind.first_side_label }}" data-second-side="{{ match.game_kind.second_side_label }}" data-initial-fen="{{ initial_fen }}">
   <header class="page-header">
     <div><p class="eyebrow">HUMAN-ONLY SPECTATOR VIEW</p><h1>盲棋对局</h1><p class="page-description"><span class="side-dot side-dot-first"></span>{{ match.white_name }} <span class="versus">VS</span> {{ match.black_name }}<br>{{ match.game_kind.label }} · 你看到的是全知棋盘；双方 AI 仍只见各自的文字。</p></div>
     <div class="match-actions"><span id="match-status" class="badge">{{ {'running': '进行中', 'completed': '已完成', 'invalid': '无效'}[match.status] }}</span><a class="secondary-button download-button" href="/matches/{{ match.id }}/transcript">下载 JSONL</a></div>

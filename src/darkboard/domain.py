@@ -36,6 +36,14 @@ class GameKind(StrEnum):
     def second_side_label(self) -> str:
         return "黑方"
 
+    @property
+    def first_side_name(self) -> str:
+        return "White" if self is GameKind.CHESS else "Red"
+
+    @property
+    def second_side_name(self) -> str:
+        return "Black"
+
     def side_label(self, actor: str) -> str:
         if actor == "white":
             return self.first_side_label
@@ -43,12 +51,20 @@ class GameKind(StrEnum):
             return self.second_side_label
         raise ValueError(f"unknown side actor: {actor!r}")
 
-    def outcome_label(self, outcome: str | None) -> str:
-        if outcome == "white_win":
+    def side_name(self, actor: str) -> str:
+        if actor == "white":
+            return self.first_side_name
+        if actor == "black":
+            return self.second_side_name
+        raise ValueError(f"unknown side actor: {actor!r}")
+
+    def outcome_label(self, outcome: Outcome | str | None) -> str:
+        value = outcome.value if isinstance(outcome, Outcome) else outcome
+        if value == Outcome.WHITE_WIN.value:
             return f"{self.first_side_label}胜"
-        if outcome == "black_win":
+        if value == Outcome.BLACK_WIN.value:
             return f"{self.second_side_label}胜"
-        if outcome == "draw":
+        if value == Outcome.DRAW.value:
             return "和棋"
         return "—"
 

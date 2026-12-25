@@ -55,11 +55,12 @@ class GameRules(Protocol):
     @property
     def to_move(self) -> str: ...
 
+    @property
+    def initial_fen(self) -> str: ...
+
     def first_user_message(self, actor: str) -> str: ...
 
-    def opponent_move_message(
-        self, actor: str, move_text: str, *, include_identity: bool
-    ) -> str: ...
+    def opponent_move_message(self, actor: str, move_text: str, *, introduce: bool) -> str: ...
 
     def apply_move(self, command: str) -> AppliedMove: ...
 
@@ -73,6 +74,7 @@ class ChessRules:
 
     def __init__(self) -> None:
         self._board = chess.Board()
+        self._initial_fen = self._board.fen()
 
     @property
     def plies(self) -> int:
@@ -82,13 +84,15 @@ class ChessRules:
     def to_move(self) -> str:
         return "white" if self._board.turn else "black"
 
+    @property
+    def initial_fen(self) -> str:
+        return self._initial_fen
+
     def first_user_message(self, actor: str) -> str:
-        side = "White" if actor == "white" else "Black"
+        side = self.game_kind.side_name(actor)
         return f"You are {side}. The game is ready. Submit your first move."
 
-    def opponent_move_message(
-        self, actor: str, move_text: str, *, include_identity: bool
-    ) -> str:
+    def opponent_move_message(self, actor: str, move_text: str, *, introduce: bool) -> str:
         return f"Opponent move: {move_text}. Submit your next move."
 
     def apply_move(self, command: str) -> AppliedMove:
@@ -136,7 +140,4 @@ def create_rules(game_kind: GameKind | str) -> GameRules:
 
 
 def protocol_version_for(game_kind: GameKind | str) -> str:
-    kind = GameKind.parse(game_kind)
-    if kind is GameKind.CHESS:
-        return CHESS_PROTOCOL_VERSION
-    return XIANGQI_PROTOCOL_VERSION
+    return create_rules(game_kind).protocol_version

@@ -107,9 +107,7 @@ class RatingStore:
                 continue
             columns = [
                 info["name"]
-                for info in connection.execute(
-                    f"PRAGMA index_info('{row['name']}')"
-                ).fetchall()
+                for info in connection.execute(f"PRAGMA index_info('{row['name']}')").fetchall()
             ]
             unique_columns.append(columns)
         if ["name"] in unique_columns:
@@ -136,9 +134,7 @@ class RatingStore:
                 """
             )
             connection.execute("DROP TABLE rating_versions")
-            connection.execute(
-                "ALTER TABLE rating_versions_migrated RENAME TO rating_versions"
-            )
+            connection.execute("ALTER TABLE rating_versions_migrated RENAME TO rating_versions")
             unique_columns = [["game_kind", "name"]]
         if ["game_kind", "name"] not in unique_columns:
             connection.execute(

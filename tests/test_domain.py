@@ -3,6 +3,8 @@ import sqlite3
 import pytest
 
 from darkboard.domain import GameKind, MatchPurpose
+from darkboard.game_rules import create_rules
+from darkboard.rating_service import RatingService
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import MatchOrigin
 from darkboard.store import Store
@@ -120,9 +122,7 @@ def test_match_store_checks_version_game_kind_for_calibration_and_candidate(
                 pair_id="pair-3",
                 white_id=white.id,
                 black_id=black.id,
-                origin=MatchOrigin.candidate(
-                    version.id, "batch-1", game_kind="xiangqi"
-                ),
+                origin=MatchOrigin.candidate(version.id, "batch-1", game_kind="xiangqi"),
             )
         assert len(store.matches.list_all()) == before
     finally:
@@ -193,6 +193,26 @@ def test_legacy_global_version_name_uniqueness_migrates_to_per_kind(tmp_path) ->
                 duplicate_games INTEGER NOT NULL,
                 PRIMARY KEY (rating_version_id, player_id)
             );
+            CREATE TABLE evaluation_batches (
+                id TEXT PRIMARY KEY,
+                rating_version_id TEXT NOT NULL,
+                candidate_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                completed_at TEXT,
+                FOREIGN KEY (rating_version_id) REFERENCES rating_versions(id),
+                FOREIGN KEY (candidate_id) REFERENCES players(id)
+            );
+            CREATE TABLE candidate_ratings (
+                rating_version_id TEXT NOT NULL,
+                player_id TEXT NOT NULL,
+                rating REAL,
+                ci_low REAL,
+                ci_high REAL,
+                effective_games INTEGER NOT NULL,
+                duplicate_games INTEGER NOT NULL,
+                PRIMARY KEY (rating_version_id, player_id)
+            );
             """
         )
         for player_id, name in (("p1", "Legacy One"), ("p2", "Legacy Two")):
@@ -225,6 +245,24 @@ def test_legacy_global_version_name_uniqueness_migrates_to_per_kind(tmp_path) ->
             ) VALUES ('legacy-v1', 'p1', 1510.0, 1490.0, 1530.0, 2, 0)
             """
         )
+        connection.execute(
+            """
+            INSERT INTO evaluation_batches (
+                id, rating_version_id, candidate_id, status, created_at, completed_at
+            ) VALUES (
+                'legacy-batch', 'legacy-v1', 'p2', 'completed',
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:02:00+00:00'
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO candidate_ratings (
+                rating_version_id, player_id, rating, ci_low, ci_high,
+                effective_games, duplicate_games
+            ) VALUES ('legacy-v1', 'p2', 1520.0, 1500.0, 1540.0, 3, 0)
+            """
+        )
         connection.commit()
     finally:
         connection.close()
@@ -243,6 +281,92 @@ def test_legacy_global_version_name_uniqueness_migrates_to_per_kind(tmp_path) ->
             name="v1", player_ids=["p1", "p2"], game_kind="xiangqi"
         )
         assert same_name.game_kind is GameKind.XIANGQI
+        assert store.ratings.get_batch("legacy-batch") is not None
+    finally:
+        store.close()
+
+    connection = sqlite3.connect(data_dir / "darkboard.db")
+    try:
+        candidate_row = connection.execute(
+            "SELECT rating, effective_games FROM candidate_ratings "
+            "WHERE rating_version_id = 'legacy-v1' AND player_id = 'p2'"
+        ).fetchone()
+        assert candidate_row == (1520.0, 3)
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+def test_game_adapters_expose_versions_initial_positions_and_labels() -> None:
+    chess = create_rules("chess")
+    xiangqi = create_rules("xiangqi")
+    assert chess.game_kind is GameKind.CHESS
+    assert xiangqi.game_kind is GameKind.XIANGQI
+    assert chess.protocol_version == "darkboard-blind-chess-v1"
+    assert xiangqi.protocol_version == "darkboard-blind-xiangqi-v1"
+    assert chess.initial_fen == "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    assert xiangqi.initial_fen == (
+        "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
+    )
+    assert GameKind.CHESS.side_name("white") == "White"
+    assert GameKind.XIANGQI.side_name("white") == "Red"
+    assert GameKind.XIANGQI.side_name("black") == "Black"
+    assert GameKind.XIANGQI.side_label("white") == "红方"
+    assert GameKind.XIANGQI.outcome_label("white_win") == "红方胜"
+
+
+def test_startup_does_not_rewrite_historical_transcripts(tmp_path) -> None:
+    data_dir = tmp_path / "var"
+    transcripts = data_dir / "transcripts"
+    transcripts.mkdir(parents=True)
+    historical = transcripts / "legacy-match.jsonl"
+    original = (
+        '{"kind":"metadata","protocol_version":"darkboard-blind-chess-v1"}\n'
+        '{"kind":"result","status":"completed"}\n'
+    )
+    historical.write_text(original, encoding="utf-8")
+
+    store = Store(data_dir)
+    store.close()
+
+    assert historical.read_text(encoding="utf-8") == original
+
+
+def test_rating_service_rejects_match_with_mismatched_game_kind(tmp_path) -> None:
+    data_dir = tmp_path / "var"
+    store = Store(data_dir)
+    try:
+        first = create_player(store, "First")
+        second = create_player(store, "Second")
+        version = store.ratings.create_version(
+            name="xq-v1", player_ids=[first.id, second.id], game_kind="xiangqi"
+        )
+        connection = sqlite3.connect(data_dir / "darkboard.db")
+        try:
+            connection.execute(
+                """
+                INSERT INTO matches (
+                    id, pair_id, white_id, black_id, status, outcome, reason, plies,
+                    created_at, finished_at, fingerprint, duplicate_of,
+                    rating_version_id, purpose, batch_id, game_kind
+                ) VALUES (
+                    'mismatched-match', 'pair', ?, ?, 'completed', 'white_win',
+                    'resignation', 0, '2026-01-01T00:00:00+00:00',
+                    '2026-01-01T00:01:00+00:00', 'fp', NULL, ?, 'calibration',
+                    NULL, 'chess'
+                )
+                """,
+                (first.id, second.id, version.id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with pytest.raises(ValueError, match="game kind"):
+            RatingService(store).finalize_calibration(version.id)
+        current = store.ratings.get_version(version.id)
+        assert current is not None
+        assert current.status == "calibrating"
     finally:
         store.close()
 

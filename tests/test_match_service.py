@@ -343,9 +343,7 @@ async def test_xiangqi_dialogues_keep_players_blind_and_identify_sides() -> None
     assert result.black_dialogue[1].content == (
         "You are Black. Opponent move: b2b6. Submit your next move."
     )
-    assert result.black_dialogue[3].content == (
-        "Opponent move: b6e6. Submit your next move."
-    )
+    assert result.black_dialogue[3].content == ("Opponent move: b6e6. Submit your next move.")
     assert "You are Red." not in black_text
 
 
@@ -358,7 +356,12 @@ async def test_xiangqi_dialogues_keep_players_blind_and_identify_sides() -> None
         "b0d1",  # horse leg b0->c0 is blocked by own elephant
         "b2b8",  # cannon cannot jump without capturing
         "a3a2",  # pawn cannot move backward
+        "e0e9",  # king cannot be captured by flying general
         "h7e7",  # black piece on Red's turn
+        "H2E2",  # coordinates must be lowercase
+        "h2e2 please",  # extra text is rejected
+        "```\nh2e2\n```",  # code fences are rejected
+        "炮二平五",  # Chinese notation is rejected
         "not-a-move",
     ],
 )
@@ -392,6 +395,20 @@ async def test_xiangqi_second_consecutive_illegal_response_forfeits() -> None:
 
 
 @pytest.mark.anyio
+async def test_xiangqi_elephant_eye_cannot_be_blocked() -> None:
+    result = await xiangqi_service(
+        ["b2b1", "c0a2", "c0e2"],
+        ["b9c7", "resign"],
+    ).run()
+
+    assert result.outcome is Outcome.WHITE_WIN
+    assert result.reason is TerminationReason.RESIGNATION
+    assert result.plies == 3
+    invalid = [event for event in result.events if event.kind == "invalid_response"]
+    assert [event.content for event in invalid] == ["c0a2"]
+
+
+@pytest.mark.anyio
 async def test_xiangqi_elephant_cannot_cross_river() -> None:
     result = await xiangqi_service(
         ["c0e2", "e2c4", "c4e6", "c4e2"],
@@ -418,9 +435,7 @@ async def test_xiangqi_generals_cannot_face_each_other() -> None:
     invalid = [event for event in result.events if event.kind == "invalid_response"]
     assert [event.content for event in invalid] == ["e5d5"]
     # Red's pawn crossed the river and moved sideways on its retry path.
-    assert any(
-        event.kind == "move" and event.move_uci == "e5e6" for event in result.events
-    )
+    assert any(event.kind == "move" and event.move_uci == "e5e6" for event in result.events)
 
 
 @pytest.mark.anyio
@@ -437,6 +452,49 @@ async def test_xiangqi_move_limit_produces_a_draw() -> None:
     assert move_event.fen == (
         "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C2C4/9/RNBAKABNR b - - 1 1"
     )
+
+
+@pytest.mark.anyio
+async def test_xiangqi_natural_terminal_takes_priority_over_move_limit() -> None:
+    checkmate = await xiangqi_service(*XIANGQI_CHECKMATE, max_plies=7).run()
+    assert checkmate.outcome is Outcome.WHITE_WIN
+    assert checkmate.reason is TerminationReason.CHECKMATE
+
+    repetition = await xiangqi_service(*XIANGQI_REPETITION, max_plies=8).run()
+    assert repetition.outcome is Outcome.DRAW
+    assert repetition.reason is TerminationReason.REPETITION
+
+
+@pytest.mark.anyio
+async def test_xiangqi_timeout_forfeits_like_chess() -> None:
+    result = await MatchService(
+        white=SlowPlayer(),
+        black=ScriptedPlayer([]),
+        game_kind="xiangqi",
+        timeout_seconds=0.001,
+    ).run()
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.TIMEOUT
+
+
+@pytest.mark.anyio
+async def test_chess_prompt_and_messages_remain_unchanged() -> None:
+    result = await MatchService(
+        white=ScriptedPlayer(["e2e4"]),
+        black=ScriptedPlayer(["resign"]),
+    ).run()
+
+    assert result.white_dialogue[0].content == (
+        "You are playing blind chess through a text referee.\n"
+        "The game starts from the standard initial position. You never receive a board,\n"
+        "FEN, legal-move list, or position summary. Track the position from the dialogue.\n"
+        "Reply with exactly one coordinate move such as e2e4 or e7e8q, or resign.\n"
+        "Do not use code fences, explanations, or any other text."
+    )
+    assert result.white_dialogue[1].content == (
+        "You are White. The game is ready. Submit your first move."
+    )
+    assert result.black_dialogue[1].content == ("Opponent move: e2e4. Submit your next move.")
 
 
 @pytest.mark.anyio

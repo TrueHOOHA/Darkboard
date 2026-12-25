@@ -31,9 +31,7 @@ __all__ = [
     "TerminationReason",
 ]
 
-_INVALID_RESPONSE_MESSAGE = (
-    "Invalid response. Reply with one legal coordinate move or resign."
-)
+_INVALID_RESPONSE_MESSAGE = "Invalid response. Reply with one legal coordinate move or resign."
 
 
 @dataclass(frozen=True)
@@ -70,14 +68,13 @@ class MatchService:
         timeout_seconds: float = 120,
         on_event: Callable[[MatchEvent], None] | None = None,
     ) -> None:
-        self._game_kind = GameKind.parse(game_kind)
-        self._rules: GameRules = create_rules(self._game_kind)
+        self._rules: GameRules = create_rules(GameKind.parse(game_kind))
         self._players = {"white": white, "black": black}
         self._messages = {
             "white": [Message("system", self._rules.system_prompt)],
             "black": [Message("system", self._rules.system_prompt)],
         }
-        self._notified: set[str] = set()
+        self._introduced_sides: set[str] = set()
         self._max_plies = max_plies
         self._timeout_seconds = timeout_seconds
         self._on_event = on_event
@@ -141,7 +138,7 @@ class MatchService:
             "user",
             self._rules.first_user_message("white"),
         )
-        self._notified.add("white")
+        self._introduced_sides.add("white")
         while True:
             actor = self._rules.to_move
             opponent = "black" if actor == "white" else "white"
@@ -190,14 +187,14 @@ class MatchService:
                 return self._result(automatic.outcome, automatic.reason)
             if self._rules.plies >= self._max_plies:
                 return self._result(Outcome.DRAW, TerminationReason.MOVE_LIMIT)
-            include_identity = opponent not in self._notified
+            introduce = opponent not in self._introduced_sides
             self._record_message(
                 opponent,
                 "user",
                 self._rules.opponent_move_message(
                     opponent,
                     applied.move_text,
-                    include_identity=include_identity,
+                    introduce=introduce,
                 ),
             )
-            self._notified.add(opponent)
+            self._introduced_sides.add(opponent)

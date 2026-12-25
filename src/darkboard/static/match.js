@@ -1,9 +1,10 @@
 const detail = document.querySelector("#match-detail");
 if (detail) {
   const matchId = detail.dataset.matchId;
-  const gameKind = detail.dataset.gameKind || "chess";
-  const firstSideLabel = detail.dataset.firstSide || "白方";
-  const secondSideLabel = detail.dataset.secondSide || "黑方";
+  const gameKind = detail.dataset.gameKind;
+  const firstSideLabel = detail.dataset.firstSide;
+  const secondSideLabel = detail.dataset.secondSide;
+  const initialFen = detail.dataset.initialFen;
   const boardElement = document.querySelector("#chessboard");
   const turnIndicator = document.querySelector("#turn-indicator");
   const moveList = document.querySelector("#move-list");
@@ -19,9 +20,6 @@ if (detail) {
   };
   const chessPieces = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙", k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
   const xiangqiPieces = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵", k: "将", a: "士", b: "象", n: "马", r: "车", c: "炮", p: "卒" };
-  const initialFen = gameKind === "xiangqi"
-    ? "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
-    : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
   let matchStatus = detail.dataset.matchStatus || "running";
   let events = [];
   let moves = [];
@@ -42,19 +40,23 @@ if (detail) {
     rulerBottom.querySelector("strong").textContent = flipped ? initialRulerNames.top : initialRulerNames.bottom;
   };
 
-  const renderChessBoard = (fen) => {
-    const placements = fen.split(" ")[0].split("/");
+  const parseFenSquares = (fen) => {
     const squares = new Map();
-    placements.forEach((row, rankIndex) => {
+    fen.split(" ")[0].split("/").forEach((row, rowIndex) => {
       let file = 0;
       for (const token of row) {
         if (/\d/.test(token)) file += Number(token);
         else {
-          squares.set(`${String.fromCharCode(97 + file)}${8 - rankIndex}`, token);
+          squares.set(`${String.fromCharCode(97 + file)}${gameKind === "xiangqi" ? 9 - rowIndex : 8 - rowIndex}`, token);
           file += 1;
         }
       }
     });
+    return squares;
+  };
+
+  const renderChessBoard = (fen) => {
+    const squares = parseFenSquares(fen);
     boardElement.classList.remove("xiangqi-board");
     boardElement.replaceChildren();
     const ranks = flipped ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1];
@@ -85,8 +87,6 @@ if (detail) {
       const element = document.createElementNS("http://www.w3.org/2000/svg", "line");
       element.setAttribute("x1", x1); element.setAttribute("y1", y1);
       element.setAttribute("x2", x2); element.setAttribute("y2", y2);
-      element.setAttribute("stroke", "#5a3a21");
-      element.setAttribute("stroke-width", "0.035");
       svg.append(element);
     };
     for (let row = 0; row < 10; row += 1) line(0.5, row + 0.5, 8.5, row + 0.5);
@@ -106,19 +106,7 @@ if (detail) {
   };
 
   const renderXiangqiBoard = (fen) => {
-    const placements = fen.split(" ")[0].split("/");
-    const squares = new Map();
-    placements.forEach((row, rowIndex) => {
-      const rank = 9 - rowIndex;
-      let file = 0;
-      for (const token of row) {
-        if (/\d/.test(token)) file += Number(token);
-        else {
-          squares.set(`${String.fromCharCode(97 + file)}${rank}`, token);
-          file += 1;
-        }
-      }
-    });
+    const squares = parseFenSquares(fen);
     boardElement.classList.add("xiangqi-board");
     boardElement.replaceChildren(createXiangqiLines());
     const river = document.createElement("span");
@@ -205,7 +193,7 @@ if (detail) {
     positionLabel.textContent = `${current + 1} / ${moves.length}`;
     document.querySelector("#previous-move").disabled = current < 0;
     document.querySelector("#next-move").disabled = current >= moves.length - 1;
-    updateRulers();
+    if (gameKind === "xiangqi") updateRulers();
     renderBoard();
     renderTurn();
     renderMoves();
@@ -259,7 +247,11 @@ if (detail) {
     tick();
   });
   positionInput.addEventListener("input", () => { stop(); current = Number(positionInput.value) - 1; render(); });
-  document.querySelector("#flip-board").addEventListener("click", () => { flipped = !flipped; renderBoard(); updateRulers(); });
+  document.querySelector("#flip-board").addEventListener("click", () => {
+    flipped = !flipped;
+    renderBoard();
+    if (gameKind === "xiangqi") updateRulers();
+  });
   document.querySelectorAll("[data-dialogue]").forEach((button) => button.addEventListener("click", () => { dialogue = button.dataset.dialogue; renderDialogue(); }));
   document.querySelector("#replay-speed").addEventListener("change", () => { if (playing) tick(); });
   const match = await snapshot();
