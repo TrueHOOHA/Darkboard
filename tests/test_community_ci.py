@@ -1,0 +1,180 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from test_community import valid_submission, write_submission
+
+CATALOG = Path(__file__).parent / "fixtures" / "benchmarks.json"
+
+
+def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "darkboard.community_ci", *args],
+        cwd=Path(__file__).resolve().parents[1],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def test_cli_validates_changed_submission_for_pr_author(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    write_submission(repo, "submissions/Alice/model-one.json", valid_submission())
+    changed = tmp_path / "changed.txt"
+    changed.write_text("submissions/Alice/model-one.json\n", encoding="utf-8")
+
+    result = run_cli(
+        "validate",
+        "--repo-root",
+        str(repo),
+        "--author",
+        "Alice",
+        "--changed-files",
+        str(changed),
+        "--catalog",
+        str(CATALOG),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "validated Alice/model-one" in result.stdout
+    assert "effective_games=4" in result.stdout
+
+
+def test_cli_reports_validation_failure_without_echoing_secret_values(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    payload = valid_submission()
+    secret = "sk-never-print-this-secret"
+    payload["api_key"] = secret
+    write_submission(repo, "submissions/Alice/model-one.json", payload)
+    changed = tmp_path / "changed.txt"
+    changed.write_text("submissions/Alice/model-one.json\n", encoding="utf-8")
+
+    result = run_cli(
+        "validate",
+        "--repo-root",
+        str(repo),
+        "--author",
+        "Alice",
+        "--changed-files",
+        str(changed),
+        "--catalog",
+        str(CATALOG),
+    )
+
+    assert result.returncode == 1
+    assert "api_key" in result.stderr
+    assert secret not in result.stderr
+    assert secret not in result.stdout
+
+
+def test_cli_rejects_pr_changing_another_authors_submission(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    write_submission(repo, "submissions/Alice/model-one.json", valid_submission())
+    changed = tmp_path / "changed.txt"
+    changed.write_text("submissions/Alice/model-one.json\n", encoding="utf-8")
+
+    result = run_cli(
+        "validate",
+        "--repo-root",
+        str(repo),
+        "--author",
+        "Bob",
+        "--changed-files",
+        str(changed),
+        "--catalog",
+        str(CATALOG),
+    )
+
+    assert result.returncode == 1
+    assert "author" in result.stderr or "own" in result.stderr
+
+
+def test_cli_builds_static_site_from_repository_submissions(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    write_submission(repo, "submissions/Alice/model-one.json", valid_submission())
+    output = tmp_path / "site"
+
+    result = run_cli(
+        "build-site",
+        "--repo-root",
+        str(repo),
+        "--output",
+        str(output),
+        "--catalog",
+        str(CATALOG),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (output / "index.html").is_file()
+    data = json.loads((output / "leaderboard.json").read_text(encoding="utf-8"))
+    chess_versions = next(kind for kind in data["game_kinds"] if kind["kind"] == "chess")[
+        "versions"
+    ]
+    assert chess_versions[0]["candidates"][0]["owner"] == "Alice"
+
+
+def test_github_workflows_call_the_shared_community_entry_point() -> None:
+    workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    pr_workflow = (workflows / "community-pr.yml").read_text(encoding="utf-8")
+    pages_workflow = (workflows / "community-pages.yml").read_text(encoding="utf-8")
+    assert "python -m darkboard.community_ci validate" in pr_workflow
+    assert "python -m darkboard.community_ci build-site" in pages_workflow
+
+
+def test_cli_freezes_benchmark_from_local_calibration_store(tmp_path) -> None:
+    from test_community import (
+        CHESS_BLACK_MATE,
+        CHESS_WHITE_MATE,
+        record_pair,
+        reference_fixture,
+        reference_players,
+    )
+
+    from darkboard.store import Store
+
+    data_dir = tmp_path / "var"
+    store = Store(data_dir)
+    try:
+        ref_a, ref_b = reference_fixture(store)
+        record_pair(
+            store,
+            pair_id="cal-p1",
+            candidate_id=ref_a.id,
+            reference_id=ref_b.id,
+            candidate_white_moves=CHESS_WHITE_MATE,
+            candidate_white_outcome="white_win",
+            candidate_white_reason="checkmate",
+            candidate_black_moves=CHESS_BLACK_MATE,
+            candidate_black_outcome="black_win",
+            candidate_black_reason="checkmate",
+        )
+    finally:
+        store.close()
+    config = tmp_path / "refs.json"
+    config.write_text(
+        json.dumps(
+            {
+                "id": "chess-open-v1",
+                "game_kind": "chess",
+                "reference_players": reference_players(),
+                "local_player_ids": {"ref-a": ref_a.id, "ref-b": ref_b.id},
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "version.json"
+    result = run_cli(
+        "freeze-benchmark",
+        "--data-dir",
+        str(data_dir),
+        "--config",
+        str(config),
+        "--output",
+        str(output),
+    )
+    assert result.returncode == 0, result.stderr
+    version = json.loads(output.read_text(encoding="utf-8"))
+    assert version["id"] == "chess-open-v1"
+    assert sum(version["frozen_reference_ratings"].values()) / 2 == pytest.approx(1500.0)
