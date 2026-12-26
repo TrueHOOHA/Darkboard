@@ -47,6 +47,14 @@ _Avoid_: 单盘比较
 一个属于单一 **Game Kind** 的带版本固定 **AI Player** 集合，为该棋种的 **Elo Rating** 提供共同参照；参考分由池内对局确定，以平均分 1500 为锚点冻结，池或评分规则变化后形成新的评分版本。
 _Avoid_: 临时对手、跨版本混排、跨棋种共享对手池
 
+**Public Reference Pool**:
+属于单一 **Game Kind** 的公开固定 **Reference Pool**，由公开锁定的开放权重 **AI Player** 组成，其参考分以平均分 1500 冻结，作为社区成绩的共同尺子。
+_Avoid_: 私有参考池、贡献者自定义锚点、跨棋种参考池
+
+**Public Rating Version**:
+对应一个 **Public Reference Pool** 与固定评分规则的公开评分版本；棋规、参考池或评分规则变化产生新版本，已有 **Community Submission** 保留在原版本中。
+_Avoid_: 跨版本混排、原地修改已发布参考池
+
 **Match Record**:
 一盘 **Blind Match** 的完整可审计记录，包括文字对局、受测配置、异常和 **Match Result**；它用于复核与重算，不产生过程质量分。
 _Avoid_: 过程评分、着法质量报告
@@ -70,3 +78,15 @@ _Avoid_: AI 局面提示、棋力分析评分、隐藏推理展示
 **Duplicate Match**:
 与另一盘 **Blind Match** 属于相同 **Game Kind**、评分版本命名空间、用途和有序双方，并具有完全相同文字对局内容的重复记录；原始 **Match Record** 全部保留，但每组重复内容只计一次评分证据。
 _Avoid_: 独立样本、无效对局、跨棋种重复
+
+**Public Model Label**:
+贡献者为受测本地 **AI Player** 填写的公开展示名称，用于 **Community Leaderboard**；与本地保密的模型、端点与生成参数配置解耦。
+_Avoid_: 本地模型配置、端点地址、密钥标识
+
+**Community Submission**:
+贡献者针对单一 **Game Kind** 与 **Public Rating Version** 提交的脱敏对局结果集合；只包含公开身份、**Public Model Label**、对 **Public Reference Pool** 的有效 **Match Result** 与着法记录，不包含本地 AI 配置、密钥或对话文本。
+_Avoid_: 本地配置备份、完整 **Match Record** 上传、密钥提交
+
+**Community Leaderboard**:
+由 **Community Submission** 聚合生成、按 **Game Kind** 与 **Public Rating Version** 独立展示的公开 **Elo Rating** 排行榜；每份 **Community Submission** 为独立一行，参考模型单列为锚点，不跨棋种或跨评分版本合并。
+_Avoid_: 跨棋种总榜、在线对战平台、实时评测服务
