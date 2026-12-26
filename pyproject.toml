@@ -30,7 +30,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-darkboard = ["templates/*.html", "static/*.css", "static/*.js"]
+darkboard = ["templates/*.html", "static/*.css", "static/*.js", "community_data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

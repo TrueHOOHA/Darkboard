@@ -12,11 +12,15 @@ from conftest import app_server, free_port, wait_for_server
 from playwright.sync_api import Page, expect
 
 
-def configure_mock(page: Page, live_server: str, name: str, script: str) -> None:
+def configure_mock(
+    page: Page, live_server: str, name: str, script: str, *, model: str | None = None
+) -> None:
     page.goto(live_server)
     page.get_by_role("button", name="配置 AI").first.click()
     dialog = page.get_by_role("dialog", name="配置 AI Player")
     dialog.get_by_label("名称").fill(name)
+    if model is not None:
+        dialog.get_by_label("模型").fill(model)
     dialog.get_by_label("模拟着法（每行一个）").fill(script)
     with page.expect_navigation(wait_until="load"):
         dialog.get_by_role("button", name="保存配置").click()
@@ -1248,3 +1252,67 @@ def test_xiangqi_running_match_streams_board_updates(page: Page, live_server: st
     expect(page.locator("#turn-indicator")).to_have_text("红方行动")
     expect(page.locator("#match-status")).to_have_text("已完成", timeout=10000)
     expect(page.locator("#turn-indicator")).to_have_text("对局已结束")
+
+
+@pytest.mark.browser
+def test_community_page_exports_sanitized_submission_from_browser(
+    page: Page, community_live_server: str
+) -> None:
+    live_server = community_live_server
+    configure_mock(page, live_server, "Ref A Local", "resign", model="open-model-a:7b-q4")
+    configure_mock(page, live_server, "Ref B Local", "resign", model="open-model-b:8b-q4")
+    configure_mock(page, live_server, "Candidate Local", "resign", model="private-model")
+
+    start_paired_match(page, live_server, "Candidate Local", "Ref A Local")
+    expect(page.get_by_text("已完成", exact=True)).to_have_count(2, timeout=10000)
+    start_paired_match(page, live_server, "Candidate Local", "Ref B Local")
+    expect(page.get_by_text("已完成", exact=True)).to_have_count(4, timeout=10000)
+
+    page.goto(live_server)
+    page.get_by_role("link", name="社区跑分").click()
+    expect(page.get_by_role("heading", name="社区跑分")).to_be_visible()
+    expect(page.get_by_text("chess-open-v1").first).to_be_visible()
+    expect(page.get_by_text("Reference A").first).to_be_visible()
+    expect(page.get_by_text("open-model-a:7b-q4").first).to_be_visible()
+    expect(page.get_by_text("darkboard-blind-chess-v1").first).to_be_visible()
+
+    page.get_by_role("button", name="导出贡献文件").click()
+    dialog = page.get_by_role("dialog", name="导出贡献文件")
+    dialog.get_by_label("评分版本").select_option("chess-open-v1")
+    dialog.get_by_label("候选 AI").select_option(label="Candidate Local")
+    dialog.get_by_label("GitHub 用户名").fill("Alice")
+    dialog.get_by_label("公开显示名").fill("Alice Model")
+    dialog.get_by_label("Public Model Label").fill("Model One")
+    dialog.locator('[data-reference-binding="ref-a"]').select_option(label="Ref A Local")
+    dialog.locator('[data-reference-binding="ref-b"]').select_option(label="Ref B Local")
+
+    with page.expect_download() as download_info:
+        dialog.get_by_role("button", name="导出贡献文件").click()
+    download = download_info.value
+    assert download.suggested_filename == "model-one.json"
+    text = Path(download.path()).read_text(encoding="utf-8")
+    submitted = json.loads(text)
+    assert submitted["schema_version"] == 1
+    assert submitted["display_name"] == "Alice Model"
+    assert submitted["github_username"] == "Alice"
+    assert submitted["model_label"] == "Model One"
+    assert submitted["game_kind"] == "chess"
+    assert submitted["public_rating_version"] == "chess-open-v1"
+    assert len(submitted["games"]) == 4
+    assert all(game["reason"] == "resignation" for game in submitted["games"])
+    assert all(game["moves"] == [] for game in submitted["games"])
+    for leaked in (
+        "private-model",
+        "Candidate Local",
+        "Ref A Local",
+        "Ref B Local",
+        "base_url",
+        "api_key",
+        "temperature",
+        "max_tokens",
+        "script",
+    ):
+        assert leaked not in text
+    expect(dialog.locator("#community-export-status")).to_contain_text(
+        "submissions/Alice/model-one.json"
+    )

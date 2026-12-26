@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "versions": [
+    {
+      "id": "chess-open-v1",
+      "game_kind": "chess",
+      "protocol_version": "darkboard-blind-chess-v1",
+      "reference_players": [
+        {
+          "id": "ref-a",
+          "display_name": "Reference A",
+          "model": "open-model-a:7b-q4",
+          "quantization": "Q4_K_M",
+          "temperature": 0.0,
+          "max_tokens": 2048
+        },
+        {
+          "id": "ref-b",
+          "display_name": "Reference B",
+          "model": "open-model-b:8b-q4",
+          "quantization": "Q4_K_M",
+          "temperature": 0.0,
+          "max_tokens": 2048
+        }
+      ],
+      "calibration_games": [
+        {
+          "pair_id": "cal-p1",
+          "white_id": "ref-a",
+          "black_id": "ref-b",
+          "outcome": "white_win",
+          "reason": "checkmate",
+          "plies": 5,
+          "moves": [
+            "e2e4",
+            "f7f6",
+            "d2d4",
+            "g7g5",
+            "d1h5"
+          ],
+          "fingerprint": "493ec484ac3616d1eefa69e5efc6ca80887478f8dd928bc7b7b3966f329853e9"
+        },
+        {
+          "pair_id": "cal-p1",
+          "white_id": "ref-b",
+          "black_id": "ref-a",
+          "outcome": "black_win",
+          "reason": "checkmate",
+          "plies": 4,
+          "moves": [
+            "f2f3",
+            "e7e5",
+            "g2g4",
+            "d8h4"
+          ],
+          "fingerprint": "1ad954f3c0807d4c25f3e54448445d365b942e9e1c25ca1b2f19e0a68263882b"
+        }
+      ],
+      "frozen_reference_ratings": {
+        "ref-a": 1780.511633405484,
+        "ref-b": 1219.488366594516
+      }
+    },
+    {
+      "id": "xiangqi-open-v1",
+      "game_kind": "xiangqi",
+      "protocol_version": "darkboard-blind-xiangqi-v1",
+      "reference_players": [
+        {
+          "id": "ref-a",
+          "display_name": "Reference A",
+          "model": "open-model-a:7b-q4",
+          "quantization": "Q4_K_M",
+          "temperature": 0.0,
+          "max_tokens": 2048
+        },
+        {
+          "id": "ref-b",
+          "display_name": "Reference B",
+          "model": "open-model-b:8b-q4",
+          "quantization": "Q4_K_M",
+          "temperature": 0.0,
+          "max_tokens": 2048
+        }
+      ],
+      "calibration_games": [
+        {
+          "pair_id": "xq-cal-p1",
+          "white_id": "ref-a",
+          "black_id": "ref-b",
+          "outcome": "white_win",
+          "reason": "checkmate",
+          "plies": 7,
+          "moves": [
+            "b2b6",
+            "b7e7",
+            "b6e6",
+            "f9e8",
+            "h2h6",
+            "i9i7",
+            "h6h9"
+          ],
+          "fingerprint": "8c048dc71cf132613adfebf96178a19590f95524654d361afe5e9f477c624902"
+        },
+        {
+          "pair_id": "xq-cal-p1",
+          "white_id": "ref-b",
+          "black_id": "ref-a",
+          "outcome": "black_win",
+          "reason": "perpetual_check",
+          "plies": 16,
+          "moves": [
+            "b2b6",
+            "h7e7",
+            "h2h8",
+            "g6g5",
+            "b6e6",
+            "e7e3",
+            "h8e8",
+            "c9e7",
+            "e8c8",
+            "e7c5",
+            "c8e8",
+            "c5e7",
+            "e8c8",
+            "e7c5",
+            "c8e8",
+            "c5e7"
+          ],
+          "fingerprint": "4ed3a7047931f76a2e4af13be65dce32af7d921811a8329b59803b82e71b4c3b"
+        }
+      ],
+      "frozen_reference_ratings": {
+        "ref-a": 1780.511633405484,
+        "ref-b": 1219.488366594516
+      }
+    }
+  ]
+}

@@ -24,10 +24,10 @@ def free_port() -> int:
 
 
 @contextlib.contextmanager
-def app_server(data_dir: Path) -> Iterator[str]:
+def app_server(data_dir: Path, *, community_catalog: Path | None = None) -> Iterator[str]:
     data_dir.mkdir(parents=True, exist_ok=True)
     port = free_port()
-    app = create_app(data_dir=data_dir)
+    app = create_app(data_dir=data_dir, community_catalog=community_catalog)
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
@@ -59,6 +59,13 @@ def wait_for_server(url: str, timeout: float = 10.0) -> None:
 @pytest.fixture
 def live_server(tmp_path: Path) -> Iterator[str]:
     with app_server(tmp_path / "var") as url:
+        yield url
+
+
+@pytest.fixture
+def community_live_server(tmp_path: Path) -> Iterator[str]:
+    catalog = Path(__file__).parent / "fixtures" / "benchmarks.json"
+    with app_server(tmp_path / "var", community_catalog=catalog) as url:
         yield url
 
 

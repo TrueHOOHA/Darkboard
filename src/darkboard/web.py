@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
+from darkboard.community import CommunityCatalog, CommunityError, CommunityService
 from darkboard.domain import GameKind
 from darkboard.game_rules import GAME_SPECS, game_spec
 from darkboard.openai_player import DEFAULT_MAX_TOKENS
@@ -54,6 +55,15 @@ class MatchRequest(BaseModel):
     game_kind: str = GameKind.CHESS.value
 
 
+class CommunityExportRequest(BaseModel):
+    public_rating_version: str
+    candidate_id: str
+    reference_player_ids: dict[str, str]
+    display_name: str = Field(min_length=1, max_length=80)
+    model_label: str = Field(min_length=1, max_length=120)
+    github_username: str = Field(min_length=1, max_length=39)
+
+
 class CalibrationRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     player_ids: list[str] = Field(min_length=2)
@@ -66,8 +76,19 @@ class EvaluationRequest(BaseModel):
     pairs_per_reference: int = Field(default=1, ge=1, le=1000)
 
 
-def create_app(*, data_dir: str | Path = "var") -> FastAPI:
+def create_app(
+    *,
+    data_dir: str | Path = "var",
+    community_catalog: CommunityCatalog | Path | None = None,
+) -> FastAPI:
     store = Store(Path(data_dir))
+    if isinstance(community_catalog, CommunityCatalog):
+        catalog = community_catalog
+    elif community_catalog is not None:
+        catalog = CommunityCatalog.from_file(community_catalog)
+    else:
+        catalog = CommunityCatalog.load_default()
+    community = CommunityService(catalog)
     api_keys: dict[str, str] = {}
     runner = MatchRunner(store, api_keys)
     runner.recover_interrupted()
@@ -240,6 +261,55 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             },
         )
 
+    @app.get("/community", response_class=HTMLResponse)
+    async def community_page(request: Request) -> HTMLResponse:
+        versions = [
+            {
+                "id": version.id,
+                "label": game_spec(version.game_kind).label,
+                "game_kind": version.game_kind.value,
+                "protocol_version": version.protocol_version,
+                "reference_players": [
+                    {
+                        "id": player.id,
+                        "display_name": player.display_name,
+                        "model": player.model,
+                        "quantization": player.quantization,
+                        "temperature": player.temperature,
+                        "max_tokens": player.max_tokens,
+                        "rating": version.frozen_reference_ratings[player.id],
+                    }
+                    for player in version.reference_players
+                ],
+            }
+            for version in catalog.versions
+        ]
+        benchmark_data = [
+            {
+                "id": version.id,
+                "reference_players": [
+                    {
+                        "id": player.id,
+                        "display_name": player.display_name,
+                    }
+                    for player in version.reference_players
+                ],
+            }
+            for version in catalog.versions
+        ]
+        return TEMPLATES.TemplateResponse(
+            request=request,
+            name="community.html",
+            context={
+                "active": "community",
+                "versions": versions,
+                "players": [
+                    {"id": player.id, "name": player.name} for player in store.players.list_all()
+                ],
+                "benchmark_data": benchmark_data,
+            },
+        )
+
     @app.get("/matches/{match_id}", response_class=HTMLResponse)
     async def match_detail(request: Request, match_id: str) -> HTMLResponse:
         match = store.matches.get(match_id)
@@ -324,6 +394,28 @@ def create_app(*, data_dir: str | Path = "var") -> FastAPI:
             origin=MatchOrigin.free(game_kind),
         )
         return {"matches": [public_match(record) for record in records]}
+
+    @app.post("/api/community/submissions")
+    async def export_community_submission(
+        payload: CommunityExportRequest,
+    ) -> dict[str, object]:
+        try:
+            exported = community.export_submission(
+                store,
+                public_rating_version_id=payload.public_rating_version,
+                candidate_player_id=payload.candidate_id,
+                reference_player_ids=payload.reference_player_ids,
+                display_name=payload.display_name,
+                model_label=payload.model_label,
+                github_username=payload.github_username,
+            )
+        except CommunityError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        return {
+            "path": exported.relative_path,
+            "filename": exported.filename,
+            "submission": exported.submission,
+        }
 
     @app.post("/api/rating-versions", status_code=202)
     async def calibrate_pool(payload: CalibrationRequest) -> dict[str, object]:

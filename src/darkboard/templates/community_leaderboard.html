@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Darkboard · 社区排行榜</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; padding: 32px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; }
+      main { max-width: 1080px; margin: 0 auto; }
+      header p { max-width: 720px; }
+      section { margin-top: 40px; }
+      .version { margin-top: 24px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+      th, td { padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, transparent); text-align: left; vertical-align: top; }
+      th { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+      .muted { opacity: 0.72; }
+      .empty { padding: 16px; border: 1px dashed color-mix(in srgb, CanvasText 25%, transparent); border-radius: 8px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="muted">DARKBOARD COMMUNITY LEADERBOARD</p>
+        <h1>暗弈 · 社区排行榜</h1>
+        <p>每条 Community Submission 独立成行；分数只在同一 Game Kind 与同一 Public Rating Version 内比较。参考模型仅作为锚点展示，不参与候选排名。</p>
+      </header>
+      {% for kind in leaderboard.game_kinds %}
+      <section data-game-kind="{{ kind.kind }}">
+        <h2>{{ kind.label }}</h2>
+        {% for version in kind.versions %}
+        <div class="version" data-rating-version="{{ version.id }}">
+          <h3>{{ version.id }} <span class="muted">· {{ version.protocol_version }}</span></h3>
+          <h4>候选 AI</h4>
+          {% if version.candidates %}
+          <table>
+            <thead>
+              <tr><th>名次</th><th>公开显示名</th><th>GitHub</th><th>Public Model Label</th><th>Elo</th><th>95% CI</th><th>有效对局</th><th>重复</th></tr>
+            </thead>
+            <tbody>
+              {% for row in version.candidates %}
+              <tr>
+                <td>{{ loop.index }}</td>
+                <td>{{ row.display_name }}</td>
+                <td>{{ row.github_username }}</td>
+                <td>{{ row.model_label }}</td>
+                <td>{% if row.rating is not none %}{{ "%.1f"|format(row.rating) }}{% else %}—{% endif %}</td>
+                <td>{% if row.ci_low is not none and row.ci_high is not none %}{{ "%.0f"|format(row.ci_low) }}–{{ "%.0f"|format(row.ci_high) }}{% else %}—{% endif %}</td>
+                <td>{{ row.effective_games }}</td>
+                <td>{{ row.duplicate_games }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p class="empty">该版本暂无 Community Submission。</p>
+          {% endif %}
+          <h4>参考锚点</h4>
+          <table>
+            <thead>
+              <tr><th>参考 AI</th><th>模型</th><th>量化</th><th>冻结 Elo</th></tr>
+            </thead>
+            <tbody>
+              {% for anchor in version.reference_anchors %}
+              <tr>
+                <td>{{ anchor.display_name }}</td>
+                <td>{{ anchor.model }}</td>
+                <td>{{ anchor.quantization }}</td>
+                <td>{{ "%.1f"|format(anchor.rating) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endfor %}
+      </section>
+      {% else %}
+      <p class="empty">暂无已发布的 Public Rating Version。</p>
+      {% endfor %}
+    </main>
+  </body>
+</html>
