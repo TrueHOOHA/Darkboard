@@ -115,6 +115,17 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 
 没有最低样本量要求。增加独立样本可降低随机波动，但不能消除协议和参考池带来的相对性。
 
+## 社区排行榜（GitHub PR）
+
+仓库同步到公开 GitHub 后，贡献者可以在本地用 **Public Reference Pool** 跑分，只提交脱敏的 **Community Submission** 并通过 PR 上榜；模型、端点、密钥、生成参数和对局对话全部留在本地。
+
+- 本地 Web Console 的“社区跑分”页面展示已发布的 **Public Rating Version**、参考模型配置与冻结参考分，并可从“导出贡献文件”下载只带公开身份、模型标签、对局结果与着法序列的 JSON。
+- 提交文件位于 `submissions/<github-username>/<model-slug>.json`。GitHub Actions 会校验 schema、禁止字段、目录归属、棋法重放、终局一致性、每个参考 AI 的 Paired Match 覆盖、重复对局，并用仓库评分引擎统一重算 Elo；校验失败 PR 不能合并。
+- 合并后由 GitHub Actions 生成按 **Game Kind** 与 **Public Rating Version** 隔离的 GitHub Pages 静态 **Community Leaderboard** 与机器可读 JSON；参考模型单列锚点区，每条提交独立成行。
+- 模型身份由贡献者自证，离线校验只保证内部一致与评分可复算；维护者保留抽查与拒绝权。首期不提供在线评测服务。
+
+完整贡献步骤、隐私边界与维护者发布参考池的流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。校验与生成排行榜的 CI/维护者入口为 `python -m darkboard.community_ci`（`validate`、`build-site`、`freeze-benchmark`）；它属于仓库自动化工具，不是面向贡献者的命令行业务界面。
+
 ## 对局与故障规则
 
 - 正式响应只允许坐标着法或 `resign`：国际象棋使用 `e2e4`、`e7e8q` 等坐标，中国象棋使用 ICCS 坐标（`a`–`i` 为九列、`0`–`9` 为十行，红方在下先走，如 `h2e2`、`b0c2`）。解释文字、代码围栏和中文记谱均为非法。
@@ -164,6 +175,7 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 - [纯 HTML 本地控制台](docs/adr/0003-html-only-local-console.md)
 - [每种棋独立评分](docs/adr/0004-independent-ratings-per-game.md)
 - [中国象棋简化重复裁决](docs/adr/0005-xiangqi-simplified-repetition-rules.md)
+- [社区排行榜：脱敏提交与离线校验](docs/adr/0007-community-leaderboard.md)
 - [中国象棋复用先手/后手槽位与事件字段](docs/adr/0006-reuse-chess-side-and-event-slots-for-xiangqi.md)
 - [第三方界面来源](THIRD_PARTY_NOTICES.md)
 
