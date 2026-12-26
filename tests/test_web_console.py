@@ -1263,11 +1263,6 @@ def test_community_page_exports_sanitized_submission_from_browser(
     configure_mock(page, live_server, "Ref B Local", "resign", model="open-model-b:8b-q4")
     configure_mock(page, live_server, "Candidate Local", "resign", model="private-model")
 
-    start_paired_match(page, live_server, "Candidate Local", "Ref A Local")
-    expect(page.get_by_text("已完成", exact=True)).to_have_count(2, timeout=10000)
-    start_paired_match(page, live_server, "Candidate Local", "Ref B Local")
-    expect(page.get_by_text("已完成", exact=True)).to_have_count(4, timeout=10000)
-
     page.goto(live_server)
     page.get_by_role("link", name="社区跑分").click()
     expect(page.get_by_role("heading", name="社区跑分")).to_be_visible()
@@ -1276,16 +1271,40 @@ def test_community_page_exports_sanitized_submission_from_browser(
     expect(page.get_by_text("open-model-a:7b-q4").first).to_be_visible()
     expect(page.get_by_text("darkboard-blind-chess-v1").first).to_be_visible()
 
+    def bind_reference_players(dialog) -> None:
+        dialog.locator('[data-reference-binding="ref-a"]').select_option(label="Ref A Local")
+        dialog.locator('[data-reference-binding="ref-b"]').select_option(label="Ref B Local")
+
+    page.get_by_role("button", name="开始社区对局").click()
+    match_dialog = page.get_by_role("dialog", name="开始社区对局")
+    match_dialog.get_by_label("评分版本").select_option("chess-open-v1")
+    match_dialog.get_by_label("候选 AI").select_option(label="Candidate Local")
+    bind_reference_players(match_dialog)
+    with page.expect_navigation(wait_until="load"):
+        match_dialog.get_by_role("button", name="开始社区对局").click()
+    expect(page.get_by_text("已完成", exact=True)).to_have_count(4, timeout=10000)
+
+    # Ordinary free matches on the 对局 page must not enter the submission.
+    start_paired_match(page, live_server, "Candidate Local", "Ref A Local")
+    expect(page.get_by_text("已完成", exact=True)).to_have_count(6, timeout=10000)
+
+    page.goto(f"{live_server}/community")
     page.get_by_role("button", name="导出贡献文件").click()
     dialog = page.get_by_role("dialog", name="导出贡献文件")
-    dialog.get_by_label("评分版本").select_option("chess-open-v1")
+
+    # Missing coverage for the xiangqi benchmark version shows an inline error.
+    dialog.get_by_label("评分版本").select_option("xiangqi-open-v1")
     dialog.get_by_label("候选 AI").select_option(label="Candidate Local")
     dialog.get_by_label("GitHub 用户名").fill("Alice")
     dialog.get_by_label("公开显示名").fill("Alice Model")
     dialog.get_by_label("Public Model Label").fill("Model One")
-    dialog.locator('[data-reference-binding="ref-a"]').select_option(label="Ref A Local")
-    dialog.locator('[data-reference-binding="ref-b"]').select_option(label="Ref B Local")
+    bind_reference_players(dialog)
+    dialog.get_by_role("button", name="导出贡献文件").click()
+    expect(dialog.locator(".form-error")).to_be_visible()
+    expect(dialog.locator(".form-error")).to_contain_text(re.compile("参考|Paired|覆盖|reference"))
 
+    dialog.get_by_label("评分版本").select_option("chess-open-v1")
+    bind_reference_players(dialog)
     with page.expect_download() as download_info:
         dialog.get_by_role("button", name="导出贡献文件").click()
     download = download_info.value
@@ -1313,6 +1332,6 @@ def test_community_page_exports_sanitized_submission_from_browser(
         "script",
     ):
         assert leaked not in text
-    expect(dialog.locator("#community-export-status")).to_contain_text(
+    expect(page.locator("#community-export-status")).to_contain_text(
         "submissions/Alice/model-one.json"
     )

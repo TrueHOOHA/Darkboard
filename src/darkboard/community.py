@@ -20,12 +20,14 @@ from darkboard.rating import (
     estimate_candidate_rating,
     estimate_reference_ratings,
 )
+from darkboard.storage.records import RatingVersionRecord
 from darkboard.store import Store
 
 BENCHMARK_SCHEMA_VERSION = 1
 SUBMISSION_SCHEMA_VERSION = 1
 MAX_PLIES = 300
 DEFAULT_ANCHOR = 1500.0
+COMMUNITY_VERSION_PREFIX = "community:"
 
 _OUTCOME_SCORES: dict[str, float] = {
     Outcome.WHITE_WIN.value: 1.0,
@@ -115,6 +117,15 @@ def _require_number(value: Any, label: str) -> float:
     return result
 
 
+def _parse_game_kind(value: Any, label: str = "game_kind") -> GameKind:
+    if not isinstance(value, str):
+        raise CommunityError(f"{label} must be text")
+    try:
+        return GameKind.parse(value)
+    except ValueError:
+        raise CommunityError("unsupported Game Kind") from None
+
+
 def _check_keys(mapping: Mapping[str, Any], allowed: frozenset[str], label: str) -> None:
     for key in mapping:
         if not isinstance(key, str) or key not in allowed:
@@ -148,7 +159,7 @@ def verify_replayed_game(
     plies: int,
 ) -> None:
     """Replay one game through the Game Kind rules and verify its result."""
-    kind = GameKind.parse(game_kind)
+    kind = _parse_game_kind(game_kind)
     _require_non_negative_int(plies, "plies")
     if plies != len(moves):
         raise CommunityError("plies does not match move count")
@@ -349,7 +360,7 @@ def _validate_calibration_pairs(
 
 
 @dataclass(frozen=True)
-class PublicBenchmarkVersion:
+class PublicRatingVersion:
     id: str
     game_kind: GameKind
     protocol_version: str
@@ -382,7 +393,7 @@ class PublicBenchmarkVersion:
 
 
 def _calibration_rating_games(
-    version: PublicBenchmarkVersion,
+    version: PublicRatingVersion,
 ) -> list[RatingGame]:
     games: list[RatingGame] = []
     for index, game in enumerate(version.calibration_games):
@@ -404,7 +415,7 @@ def _calibration_rating_games(
     return games
 
 
-def _compute_reference_ratings(version: PublicBenchmarkVersion) -> dict[str, float]:
+def _compute_reference_ratings(version: PublicRatingVersion) -> dict[str, float]:
     estimates = estimate_reference_ratings(_calibration_rating_games(version))
     ratings: dict[str, float] = {}
     for player_id, estimate in estimates.items():
@@ -418,7 +429,7 @@ def _compute_reference_ratings(version: PublicBenchmarkVersion) -> dict[str, flo
     return ratings
 
 
-def verify_public_benchmark_version(version: PublicBenchmarkVersion) -> None:
+def verify_public_benchmark_version(version: PublicRatingVersion) -> None:
     if _ID_PATTERN.fullmatch(version.id) is None:
         raise CommunityError("Public Rating Version id has an invalid format")
     spec = game_spec(version.game_kind)
@@ -449,9 +460,9 @@ def build_benchmark_version(
     game_kind: GameKind | str,
     reference_players: Sequence[Mapping[str, Any]],
     calibration_games: Sequence[Mapping[str, Any]],
-) -> PublicBenchmarkVersion:
+) -> PublicRatingVersion:
     """Freeze reference ratings from official calibration games."""
-    kind = GameKind.parse(game_kind)
+    kind = _parse_game_kind(game_kind)
     players = tuple(PublicReferencePlayer.from_mapping(player) for player in reference_players)
     reference_ids = tuple(player.id for player in players)
     if len(reference_ids) != 2 or len(set(reference_ids)) != 2:
@@ -466,7 +477,7 @@ def build_benchmark_version(
         for game in calibration_games
     )
     spec = game_spec(kind)
-    provisional = PublicBenchmarkVersion(
+    provisional = PublicRatingVersion(
         id=id,
         game_kind=kind,
         protocol_version=spec.protocol_version,
@@ -475,7 +486,7 @@ def build_benchmark_version(
         frozen_reference_ratings={},
     )
     frozen = _compute_reference_ratings(provisional)
-    version = PublicBenchmarkVersion(
+    version = PublicRatingVersion(
         id=id,
         game_kind=kind,
         protocol_version=spec.protocol_version,
@@ -487,7 +498,7 @@ def build_benchmark_version(
     return version
 
 
-def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicBenchmarkVersion:
+def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicRatingVersion:
     data = _require_mapping(payload, "benchmark version")
     _check_keys(
         data,
@@ -505,9 +516,7 @@ def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicBenchmarkVersi
     )
     version_id = _require_str(data, "id", label="benchmark version", max_length=80)
     raw_kind = data.get("game_kind")
-    if not isinstance(raw_kind, str):
-        raise CommunityError("benchmark version.game_kind must be text")
-    kind = GameKind.parse(raw_kind)
+    kind = _parse_game_kind(raw_kind, "benchmark version.game_kind")
     protocol_version = _require_str(
         data, "protocol_version", label="benchmark version", max_length=120
     )
@@ -539,7 +548,7 @@ def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicBenchmarkVersi
         if key not in reference_id_set:
             raise CommunityError("frozen reference rating references unknown player")
         frozen[key] = _require_number(value, f"frozen_reference_ratings.{key}")
-    version = PublicBenchmarkVersion(
+    version = PublicRatingVersion(
         id=version_id,
         game_kind=kind,
         protocol_version=protocol_version,
@@ -554,7 +563,7 @@ def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicBenchmarkVersi
 class CommunityCatalog:
     """Read-only collection of published Public Rating Versions."""
 
-    def __init__(self, versions: Iterable[PublicBenchmarkVersion]) -> None:
+    def __init__(self, versions: Iterable[PublicRatingVersion]) -> None:
         version_list = list(versions)
         seen: set[str] = set()
         for version in version_list:
@@ -565,10 +574,10 @@ class CommunityCatalog:
         self._versions = tuple(version_list)
 
     @property
-    def versions(self) -> tuple[PublicBenchmarkVersion, ...]:
+    def versions(self) -> tuple[PublicRatingVersion, ...]:
         return self._versions
 
-    def get(self, version_id: str) -> PublicBenchmarkVersion:
+    def get(self, version_id: str) -> PublicRatingVersion:
         for version in self._versions:
             if version.id == version_id:
                 return version
@@ -662,7 +671,7 @@ class ValidatedSubmission:
     candidate_id: str
     display_name: str
     model_label: str
-    benchmark: PublicBenchmarkVersion
+    benchmark: PublicRatingVersion
     games: tuple[CommunityGame, ...]
     estimate: RatingEstimate
 
@@ -732,10 +741,6 @@ class CommunityService:
     def __init__(self, catalog: CommunityCatalog) -> None:
         self._catalog = catalog
 
-    @property
-    def catalog(self) -> CommunityCatalog:
-        return self._catalog
-
     def validate_submission(
         self,
         payload: Mapping[str, Any],
@@ -765,9 +770,7 @@ class CommunityService:
                 )
         model_label = _require_str(data, "model_label", label="submission", max_length=120)
         raw_kind = data.get("game_kind")
-        if not isinstance(raw_kind, str):
-            raise CommunityError("submission.game_kind must be text")
-        game_kind = GameKind.parse(raw_kind)
+        game_kind = _parse_game_kind(raw_kind, "submission.game_kind")
         raw_version = data.get("public_rating_version")
         if not isinstance(raw_version, str):
             raise CommunityError("submission.public_rating_version must be text")
@@ -805,6 +808,99 @@ class CommunityService:
             estimate=estimate,
         )
 
+    @staticmethod
+    def _check_local_reference_config(
+        local_player: Any,
+        reference: PublicReferencePlayer,
+        reference_id: str,
+    ) -> None:
+        if (
+            local_player.model != reference.model
+            or local_player.temperature != reference.temperature
+            or local_player.max_tokens != reference.max_tokens
+        ):
+            raise CommunityError(
+                f"local AI Player for reference {reference_id} "
+                "does not match the public reference configuration"
+            )
+
+    def _validate_reference_bindings(
+        self,
+        store: Store,
+        benchmark: PublicRatingVersion,
+        reference_player_ids: Mapping[str, str],
+    ) -> dict[str, str]:
+        if set(reference_player_ids) != set(benchmark.reference_ids):
+            raise CommunityError("reference_player_ids must bind every public reference player")
+        local_ids = list(reference_player_ids.values())
+        if len(set(local_ids)) != len(local_ids):
+            raise CommunityError("each public reference must bind a distinct local AI Player")
+        local_to_reference: dict[str, str] = {}
+        for reference_id, local_id in reference_player_ids.items():
+            reference = benchmark.reference_player(reference_id)
+            local_player = store.players.get(local_id)
+            if local_player is None:
+                raise CommunityError(f"local AI Player for reference {reference_id} does not exist")
+            self._check_local_reference_config(local_player, reference, reference_id)
+            local_to_reference[local_id] = reference_id
+        return local_to_reference
+
+    @staticmethod
+    def _local_version_name(version_id: str, reference_player_ids: Mapping[str, str]) -> str:
+        payload = json.dumps(
+            sorted(reference_player_ids.items()),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        digest = hashlib.sha256(payload.encode()).hexdigest()[:12]
+        return f"{COMMUNITY_VERSION_PREFIX}{version_id}:{digest}"
+
+    def ensure_local_reference_version(
+        self,
+        store: Store,
+        *,
+        public_rating_version_id: str,
+        reference_player_ids: Mapping[str, str],
+    ) -> RatingVersionRecord:
+        benchmark = self._catalog.get(public_rating_version_id)
+        local_to_reference = self._validate_reference_bindings(
+            store, benchmark, reference_player_ids
+        )
+        name = self._local_version_name(benchmark.id, reference_player_ids)
+        for existing in store.ratings.list_versions():
+            if existing.name == name:
+                if existing.game_kind is not benchmark.game_kind:
+                    raise CommunityError("local community rating version has a different Game Kind")
+                members = {member.id for member in store.ratings.reference_members(existing.id)}
+                if members != set(local_to_reference):
+                    raise CommunityError(
+                        "local community rating version has different reference bindings"
+                    )
+                return existing
+        version = store.ratings.create_version(
+            name=name,
+            player_ids=[
+                reference_player_ids[reference_id] for reference_id in benchmark.reference_ids
+            ],
+            game_kind=benchmark.game_kind,
+        )
+        estimates = {
+            reference_player_ids[reference_id]: RatingEstimate(
+                player_id=reference_player_ids[reference_id],
+                rating=float(benchmark.frozen_reference_ratings[reference_id]),
+                ci_low=None,
+                ci_high=None,
+                effective_games=0,
+                duplicate_games=0,
+            )
+            for reference_id in benchmark.reference_ids
+        }
+        store.ratings.save_reference_ratings(version.id, estimates)
+        refreshed = store.ratings.get_version(version.id)
+        if refreshed is None:
+            raise CommunityError("local community rating version was not saved")
+        return refreshed
+
     def export_submission(
         self,
         store: Store,
@@ -825,45 +921,41 @@ class CommunityService:
             raise CommunityError("model_label must not be empty")
         if _GITHUB_USER_PATTERN.fullmatch(github_username) is None:
             raise CommunityError("github_username has an invalid format")
-        if set(reference_player_ids) != set(benchmark.reference_ids):
-            raise CommunityError("reference_player_ids must bind every public reference player")
-        local_ids = list(reference_player_ids.values())
-        if len(set(local_ids)) != len(local_ids):
-            raise CommunityError("each public reference must bind a distinct local AI Player")
-        if candidate_player_id in local_ids:
+        local_to_reference = self._validate_reference_bindings(
+            store, benchmark, reference_player_ids
+        )
+        if candidate_player_id in local_to_reference:
             raise CommunityError("candidate AI Player cannot also be a reference AI Player")
         candidate = store.players.get(candidate_player_id)
         if candidate is None:
             raise CommunityError("candidate AI Player does not exist")
-        local_to_reference: dict[str, str] = {}
-        for reference_id, local_id in reference_player_ids.items():
-            reference = benchmark.reference_player(reference_id)
-            local_player = store.players.get(local_id)
-            if local_player is None:
-                raise CommunityError(f"local AI Player for reference {reference_id} does not exist")
-            if (
-                local_player.model != reference.model
-                or local_player.temperature != reference.temperature
-                or local_player.max_tokens != reference.max_tokens
-            ):
-                raise CommunityError(
-                    f"local AI Player for reference {reference_id} "
-                    "does not match the public reference configuration"
-                )
-            local_to_reference[local_id] = reference_id
+
+        local_version_name = self._local_version_name(benchmark.id, reference_player_ids)
+        local_version_id: str | None = None
+        for version in store.ratings.list_versions():
+            if version.name == local_version_name:
+                if version.game_kind is benchmark.game_kind:
+                    local_version_id = version.id
+                break
 
         pair_groups: dict[str, list[tuple[Any, str, str]]] = defaultdict(list)
-        for match in store.matches.list_all():
-            if match.game_kind is not benchmark.game_kind:
-                continue
-            if match.white_id == candidate_player_id and match.black_id in local_to_reference:
-                pair_groups[match.pair_id].append(
-                    (match, "white", local_to_reference[match.black_id])
-                )
-            elif match.black_id == candidate_player_id and match.white_id in local_to_reference:
-                pair_groups[match.pair_id].append(
-                    (match, "black", local_to_reference[match.white_id])
-                )
+        if local_version_id is not None:
+            for match in store.matches.list_all():
+                if match.game_kind is not benchmark.game_kind:
+                    continue
+                if (
+                    match.rating_version_id != local_version_id
+                    or match.purpose is not MatchPurpose.CALIBRATION
+                ):
+                    continue
+                if match.white_id == candidate_player_id and match.black_id in local_to_reference:
+                    pair_groups[match.pair_id].append(
+                        (match, "white", local_to_reference[match.black_id])
+                    )
+                elif match.black_id == candidate_player_id and match.white_id in local_to_reference:
+                    pair_groups[match.pair_id].append(
+                        (match, "black", local_to_reference[match.white_id])
+                    )
 
         games: list[dict[str, Any]] = []
         for pair_id in sorted(pair_groups):
@@ -880,12 +972,7 @@ class CommunityService:
             for match, side, reference_id in sorted(items, key=lambda item: item[1]):
                 if match.outcome is None or match.reason is None:
                     continue
-                events = store.matches.list_events(match.id)
-                moves = tuple(
-                    event.move_uci
-                    for event in events
-                    if event.kind == "move" and event.move_uci is not None
-                )
+                moves = _matched_moves(store, match.id)
                 fingerprint = game_fingerprint(
                     moves,
                     outcome=match.outcome,
@@ -934,8 +1021,8 @@ class CommunityService:
         game_kind: GameKind | str,
         reference_players: Sequence[Mapping[str, Any]],
         reference_player_ids: Mapping[str, str],
-    ) -> PublicBenchmarkVersion:
-        kind = GameKind.parse(game_kind)
+    ) -> PublicRatingVersion:
+        kind = _parse_game_kind(game_kind)
         parsed_players = tuple(
             PublicReferencePlayer.from_mapping(player) for player in reference_players
         )
@@ -950,15 +1037,7 @@ class CommunityService:
             local_player = store.players.get(local_id)
             if local_player is None:
                 raise CommunityError(f"local AI Player for reference {reference.id} does not exist")
-            if (
-                local_player.model != reference.model
-                or local_player.temperature != reference.temperature
-                or local_player.max_tokens != reference.max_tokens
-            ):
-                raise CommunityError(
-                    f"local AI Player for reference {reference.id} "
-                    "does not match the public reference configuration"
-                )
+            self._check_local_reference_config(local_player, reference, reference.id)
             local_to_reference[local_id] = reference.id
 
         pair_groups: dict[str, list[Any]] = defaultdict(list)
@@ -990,12 +1069,7 @@ class CommunityService:
             for match in sorted(matches, key=lambda item: item.white_id):
                 if match.outcome is None or match.reason is None:
                     continue
-                events = store.matches.list_events(match.id)
-                moves = [
-                    event.move_uci
-                    for event in events
-                    if event.kind == "move" and event.move_uci is not None
-                ]
+                moves = list(_matched_moves(store, match.id))
                 calibration_games.append(
                     {
                         "pair_id": pair_id,
@@ -1135,7 +1209,7 @@ class CommunityService:
         index_path.write_text(render_leaderboard_html(leaderboard), encoding="utf-8")
         return GeneratedSite(index_path=index_path, json_path=json_path)
 
-    def _validate_game(self, raw: Any, benchmark: PublicBenchmarkVersion) -> CommunityGame:
+    def _validate_game(self, raw: Any, benchmark: PublicRatingVersion) -> CommunityGame:
         data = _require_mapping(raw, "submission game")
         _check_keys(data, _SUBMISSION_GAME_KEYS, "submission game")
         pair_id = _require_str(data, "pair_id", label="submission game", max_length=200)
@@ -1173,7 +1247,7 @@ class CommunityService:
 
     @staticmethod
     def _validate_game_pairs(
-        games: Sequence[CommunityGame], benchmark: PublicBenchmarkVersion
+        games: Sequence[CommunityGame], benchmark: PublicRatingVersion
     ) -> None:
         grouped: dict[str, list[CommunityGame]] = defaultdict(list)
         for game in games:
@@ -1202,20 +1276,27 @@ def render_leaderboard_html(leaderboard: Mapping[str, Any]) -> str:
     return template.render(leaderboard=leaderboard)
 
 
+def _matched_moves(store: Store, match_id: str) -> tuple[str, ...]:
+    events = store.matches.list_events(match_id)
+    return tuple(
+        event.move_uci for event in events if event.kind == "move" and event.move_uci is not None
+    )
+
+
 def _submission_rating_games(
-    benchmark: PublicBenchmarkVersion,
+    benchmark: PublicRatingVersion,
     candidate_id: str,
     games: Sequence[CommunityGame],
 ) -> list[RatingGame]:
     rating_games: list[RatingGame] = []
-    for index, game in enumerate(games):
+    for game in games:
         if game.candidate_side == "white":
             white_id, black_id = candidate_id, game.reference_id
         else:
             white_id, black_id = game.reference_id, candidate_id
         rating_games.append(
             RatingGame(
-                game_id=f"{candidate_id}:{index}",
+                game_id=(f"{candidate_id}:{game.pair_id}:{game.candidate_side}:{game.fingerprint}"),
                 pair_id=game.pair_id,
                 white_id=white_id,
                 black_id=black_id,

@@ -354,6 +354,31 @@ def test_submission_duplicate_games_count_once_but_are_reported() -> None:
     assert validated.estimate.duplicate_games == 2
 
 
+def test_submission_game_order_does_not_change_rating_or_confidence_interval() -> None:
+    payload = valid_submission()
+    copies = []
+    for game in payload["games"]:
+        if game["pair_id"] == "p2":
+            copied = dict(game)
+            copied["pair_id"] = "p2-copy"
+            copies.append(copied)
+    payload["games"] = [*payload["games"], *copies]
+    service = submission_service()
+    forward = service.validate_submission(
+        payload, relative_path="submissions/Alice/model-one.json"
+    ).estimate
+    payload["games"] = list(reversed(payload["games"]))
+    backward = service.validate_submission(
+        payload, relative_path="submissions/Alice/model-one.json"
+    ).estimate
+
+    assert forward.rating == backward.rating
+    assert forward.ci_low == backward.ci_low
+    assert forward.ci_high == backward.ci_high
+    assert forward.effective_games == backward.effective_games
+    assert forward.duplicate_games == backward.duplicate_games
+
+
 def make_player(
     store: Store,
     name: str,
@@ -383,12 +408,14 @@ def record_match(
     outcome: str,
     reason: str,
     game_kind: GameKind = GameKind.CHESS,
+    origin: MatchOrigin | None = None,
 ) -> str:
+    resolved_origin = origin if origin is not None else MatchOrigin.free(game_kind)
     match = store.matches.create(
         pair_id=pair_id,
         white_id=white_id,
         black_id=black_id,
-        origin=MatchOrigin.free(game_kind),
+        origin=resolved_origin,
     )
     events = []
     for index, move in enumerate(moves):
@@ -428,6 +455,7 @@ def record_pair(
     candidate_black_outcome: str,
     candidate_black_reason: str,
     game_kind: GameKind = GameKind.CHESS,
+    origin: MatchOrigin | None = None,
 ) -> None:
     record_match(
         store,
@@ -438,6 +466,7 @@ def record_pair(
         outcome=candidate_white_outcome,
         reason=candidate_white_reason,
         game_kind=game_kind,
+        origin=origin,
     )
     record_match(
         store,
@@ -448,6 +477,7 @@ def record_pair(
         outcome=candidate_black_outcome,
         reason=candidate_black_reason,
         game_kind=game_kind,
+        origin=origin,
     )
 
 
@@ -475,6 +505,14 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
         ref_a, ref_b = reference_fixture(store)
         candidate = make_player(store, "Candidate")
         unrelated = make_player(store, "Unrelated")
+        service = submission_service()
+        bindings = {"ref-a": ref_a.id, "ref-b": ref_b.id}
+        local_version = service.ensure_local_reference_version(
+            store,
+            public_rating_version_id="chess-open-v1",
+            reference_player_ids=bindings,
+        )
+        community_origin = MatchOrigin.calibration(local_version.id, game_kind=GameKind.CHESS)
 
         record_pair(
             store,
@@ -487,6 +525,7 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             candidate_black_moves=CHESS_BLACK_MATE,
             candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
+            origin=community_origin,
         )
         record_pair(
             store,
@@ -498,6 +537,20 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             candidate_white_reason="checkmate",
             candidate_black_moves=CHESS_WHITE_MATE,
             candidate_black_outcome="white_win",
+            candidate_black_reason="checkmate",
+            origin=community_origin,
+        )
+        # Excluded: ordinary free match between candidate and bound reference.
+        record_pair(
+            store,
+            pair_id="pair-free",
+            candidate_id=candidate.id,
+            reference_id=ref_a.id,
+            candidate_white_moves=CHESS_WHITE_MATE,
+            candidate_white_outcome="white_win",
+            candidate_white_reason="checkmate",
+            candidate_black_moves=CHESS_BLACK_MATE,
+            candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
         )
         # Excluded: reference vs reference pair.
@@ -526,7 +579,7 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
         )
-        # Excluded: incomplete pair (only one completed game vs ref-a).
+        # Excluded: incomplete community pair (only one completed game vs ref-a).
         record_match(
             store,
             pair_id="pair-incomplete",
@@ -535,6 +588,7 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             moves=CHESS_WHITE_MATE,
             outcome="white_win",
             reason="checkmate",
+            origin=community_origin,
         )
         # Excluded: wrong Game Kind.
         record_pair(
@@ -551,12 +605,11 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             game_kind=GameKind.XIANGQI,
         )
 
-        service = submission_service()
         exported = service.export_submission(
             store,
             public_rating_version_id="chess-open-v1",
             candidate_player_id=candidate.id,
-            reference_player_ids={"ref-a": ref_a.id, "ref-b": ref_b.id},
+            reference_player_ids=bindings,
             display_name="Alice Model",
             model_label="Model One",
             github_username="Alice",
@@ -596,6 +649,14 @@ def test_export_submission_rejects_incomplete_reference_coverage(tmp_path) -> No
     try:
         ref_a, ref_b = reference_fixture(store)
         candidate = make_player(store, "Candidate")
+        service = submission_service()
+        bindings = {"ref-a": ref_a.id, "ref-b": ref_b.id}
+        local_version = service.ensure_local_reference_version(
+            store,
+            public_rating_version_id="chess-open-v1",
+            reference_player_ids=bindings,
+        )
+        community_origin = MatchOrigin.calibration(local_version.id, game_kind=GameKind.CHESS)
         record_pair(
             store,
             pair_id="pair-a",
@@ -607,13 +668,27 @@ def test_export_submission_rejects_incomplete_reference_coverage(tmp_path) -> No
             candidate_black_moves=CHESS_BLACK_MATE,
             candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
+            origin=community_origin,
+        )
+        # Ordinary free match against ref-b must not satisfy community coverage.
+        record_pair(
+            store,
+            pair_id="pair-b-free",
+            candidate_id=candidate.id,
+            reference_id=ref_b.id,
+            candidate_white_moves=CHESS_BLACK_MATE,
+            candidate_white_outcome="black_win",
+            candidate_white_reason="checkmate",
+            candidate_black_moves=CHESS_WHITE_MATE,
+            candidate_black_outcome="white_win",
+            candidate_black_reason="checkmate",
         )
         with pytest.raises(CommunityError, match="reference|Paired|cover"):
-            submission_service().export_submission(
+            service.export_submission(
                 store,
                 public_rating_version_id="chess-open-v1",
                 candidate_player_id=candidate.id,
-                reference_player_ids={"ref-a": ref_a.id, "ref-b": ref_b.id},
+                reference_player_ids=bindings,
                 display_name="Alice Model",
                 model_label="Model One",
                 github_username="Alice",
@@ -679,7 +754,7 @@ def build_xiangqi_version(version_id: str = "xiangqi-open-v1"):
     )
 
 
-def dual_catalog(service: CommunityService | None = None) -> CommunityCatalog:
+def dual_catalog() -> CommunityCatalog:
     return CommunityCatalog.from_dict(
         {
             "schema_version": 1,

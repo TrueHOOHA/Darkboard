@@ -66,6 +66,12 @@ def freeze_benchmark_from_config(
         raise CommunityError("unable to read reference calibration config") from None
     if not isinstance(config, dict):
         raise CommunityError("reference calibration config must be an object")
+    allowed_keys = {"id", "game_kind", "reference_players", "local_player_ids"}
+    for key in config:
+        if key not in allowed_keys:
+            raise CommunityError(
+                f"reference calibration config contains forbidden or unknown field: {key}"
+            )
     version_id = config.get("id")
     game_kind = config.get("game_kind")
     reference_players = config.get("reference_players")
@@ -80,6 +86,8 @@ def freeze_benchmark_from_config(
         isinstance(key, str) and isinstance(value, str) for key, value in local_player_ids.items()
     ):
         raise CommunityError("reference calibration config.local_player_ids must map ids to ids")
+    if any(version.id == version_id for version in CommunityCatalog.load_default().versions):
+        raise CommunityError("Public Rating Version already exists; create a new version id")
     store = Store(data_dir)
     try:
         service = CommunityService(CommunityCatalog([]))
@@ -150,6 +158,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"wrote {generated.json_path}")
             return 0
         if args.command == "freeze-benchmark":
+            if args.output.exists():
+                raise CommunityError(
+                    "reference calibration output already exists; "
+                    "published versions are immutable, use a new version id and output path"
+                )
             payload = freeze_benchmark_from_config(args.data_dir, args.config)
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(

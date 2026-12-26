@@ -13,7 +13,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
-from darkboard.community import CommunityCatalog, CommunityError, CommunityService
+from darkboard.community import (
+    COMMUNITY_VERSION_PREFIX,
+    CommunityCatalog,
+    CommunityError,
+    CommunityService,
+)
 from darkboard.domain import GameKind
 from darkboard.game_rules import GAME_SPECS, game_spec
 from darkboard.openai_player import DEFAULT_MAX_TOKENS
@@ -64,6 +69,12 @@ class CommunityExportRequest(BaseModel):
     github_username: str = Field(min_length=1, max_length=39)
 
 
+class CommunityMatchRequest(BaseModel):
+    public_rating_version: str
+    candidate_id: str
+    reference_player_ids: dict[str, str]
+
+
 class CalibrationRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     player_ids: list[str] = Field(min_length=2)
@@ -109,6 +120,38 @@ def create_app(
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
 
+    def localize_community_error(error: CommunityError) -> str:
+        message = str(error)
+        marker = "forbidden or unknown field: "
+        if marker in message:
+            field = message.split(marker, 1)[1]
+            return f"包含禁止或未知字段 {field}。"
+        if "does not match the public reference configuration" in message:
+            return "参考 AI Player 的模型或生成参数与公开参考配置不一致。"
+        if "must cover every reference player" in message:
+            return "每个参考 AI 至少需要一组已完成的 Paired Match。"
+        if "must be a non-empty list" in message or "no completed calibration" in message:
+            return "尚未找到符合条件的社区跑分对局，请先完成社区 Paired Match。"
+        if "unknown Public Rating Version" in message:
+            return "未知的 Public Rating Version。"
+        if "protocol_version" in message or "protocol" in message:
+            return "协议版本与 Public Rating Version 不一致。"
+        if "game_kind" in message or "Game Kind" in message:
+            return "棋种与 Public Rating Version 不一致或不受支持。"
+        if "github_username" in message or "submission path" in message or "PR author" in message:
+            return "GitHub 用户名、目录归属或提交路径不合法。"
+        if "display_name" in message:
+            return "公开显示名不合法。"
+        if "model_label" in message or "model slug" in message:
+            return "Public Model Label 不合法。"
+        if "candidate AI Player" in message:
+            return "候选 AI Player 不存在，或同时被用作参考 AI Player。"
+        if "reference" in message:
+            return "参考 AI 绑定不完整，或与公开参考配置不一致。"
+        if "schema_version" in message:
+            return "提交文件 schema_version 不受支持。"
+        return "提交数据或本地配置不符合社区规则。"
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
@@ -125,7 +168,11 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     async def leaderboard(request: Request) -> HTMLResponse:
         players = store.players.list_all()
-        versions = store.ratings.list_versions()
+        versions = [
+            version
+            for version in store.ratings.list_versions()
+            if not version.name.startswith(COMMUNITY_VERSION_PREFIX)
+        ]
         versions_by_kind = {
             kind: [version for version in versions if version.game_kind is kind]
             for kind in MATRIX_GAME_KINDS
@@ -284,7 +331,7 @@ def create_app(
             }
             for version in catalog.versions
         ]
-        benchmark_data = [
+        version_data = [
             {
                 "id": version.id,
                 "reference_players": [
@@ -306,7 +353,7 @@ def create_app(
                 "players": [
                     {"id": player.id, "name": player.name} for player in store.players.list_all()
                 ],
-                "benchmark_data": benchmark_data,
+                "version_data": version_data,
             },
         )
 
@@ -395,6 +442,52 @@ def create_app(
         )
         return {"matches": [public_match(record) for record in records]}
 
+    @app.post("/api/community/matches", status_code=202)
+    async def start_community_matches(
+        payload: CommunityMatchRequest,
+    ) -> dict[str, object]:
+        try:
+            benchmark = catalog.get(payload.public_rating_version)
+            candidate = store.players.get(payload.candidate_id)
+            if candidate is None:
+                raise HTTPException(status_code=404, detail="AI Player 不存在。")
+            if candidate.id in payload.reference_player_ids.values():
+                raise CommunityError("candidate AI Player cannot also be a reference AI Player")
+            local_version = community.ensure_local_reference_version(
+                store,
+                public_rating_version_id=payload.public_rating_version,
+                reference_player_ids=payload.reference_player_ids,
+            )
+        except CommunityError as error:
+            raise HTTPException(
+                status_code=422,
+                detail=f"无法开始社区对局：{localize_community_error(error)}",
+            ) from None
+        reference_records: list[PlayerRecord] = []
+        for local_id in payload.reference_player_ids.values():
+            reference = store.players.get(local_id)
+            if reference is None:
+                raise HTTPException(status_code=404, detail="参考 AI Player 不存在。")
+            reference_records.append(reference)
+        require_api_keys([candidate, *reference_records])
+        records = []
+        for reference_id in benchmark.reference_ids:
+            local_reference_id = payload.reference_player_ids[reference_id]
+            records.extend(
+                runner.start_pair(
+                    white_id=candidate.id,
+                    black_id=local_reference_id,
+                    origin=MatchOrigin.calibration(
+                        local_version.id,
+                        game_kind=benchmark.game_kind,
+                    ),
+                )
+            )
+        return {
+            "local_version_id": local_version.id,
+            "matches": [public_match(record) for record in records],
+        }
+
     @app.post("/api/community/submissions")
     async def export_community_submission(
         payload: CommunityExportRequest,
@@ -410,7 +503,10 @@ def create_app(
                 github_username=payload.github_username,
             )
         except CommunityError as error:
-            raise HTTPException(status_code=422, detail=str(error)) from None
+            raise HTTPException(
+                status_code=422,
+                detail=f"无法导出贡献文件：{localize_community_error(error)}",
+            ) from None
         return {
             "path": exported.relative_path,
             "filename": exported.filename,

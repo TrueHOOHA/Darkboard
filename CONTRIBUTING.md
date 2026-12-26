@@ -11,11 +11,11 @@ Darkboard 的 **Community Leaderboard** 由公开仓库的 Pull Request 汇总�
 3. 在“配置 AI”中用自己的 OpenAI 兼容端点和 API 密钥创建：
    - 每个参考 AI Player 对应的本地 AI Player：模型与生成参数必须和页面展示的公开参考配置一致；
    - 一个候选 AI Player：模型与端点由你自行决定，配置只留在本地。
-4. 在“对局”页面让候选 AI Player 与每个参考 AI Player 各完成至少一组 **Paired Match**（交换先后手的两盘）。可以继续追加更多组；有效对局越多，Elo 的 95% 置信区间越窄。
-5. 回到“社区跑分”，点击“导出贡献文件”：
-   - 选择评分版本、候选 AI Player；
+4. 回到“社区跑分”，点击“开始社区对局”：选择候选 AI，并把每个公开参考 AI 绑定到你本地配置的对应 AI Player。系统会为每个参考 AI 启动一组交换先后手的 Paired Match，并在本地标记为当前 Public Rating Version 的社区跑分对局。可以再次启动以追加更多组；有效对局越多，Elo 的 95% 置信区间越窄。对局页面的普通自由对局不会进入提交。
+5. 仍在“社区跑分”点击“导出贡献文件”：
+   - 选择评分版本、候选 AI；
    - 填写 GitHub 用户名、公开显示名、**Public Model Label**；
-   - 把每个公开参考 AI 绑定到你在本地配置的对应 AI Player；
+   - 绑定同样的本地参考 AI Player；
    - 下载生成的 JSON 文件，并放到 `submissions/<github-username>/<model-slug>.json`。
 6. 在公开 GitHub 仓库发起 PR。GitHub Actions 会运行与本地相同的 Community 校验入口；校验失败时 PR 检查失败，错误会指出具体字段或规则问题。合并后 GitHub Actions 自动生成 GitHub Pages 排行榜与 `leaderboard.json`。
 

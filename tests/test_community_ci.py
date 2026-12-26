@@ -153,17 +153,13 @@ def test_cli_freezes_benchmark_from_local_calibration_store(tmp_path) -> None:
     finally:
         store.close()
     config = tmp_path / "refs.json"
-    config.write_text(
-        json.dumps(
-            {
-                "id": "chess-open-v1",
-                "game_kind": "chess",
-                "reference_players": reference_players(),
-                "local_player_ids": {"ref-a": ref_a.id, "ref-b": ref_b.id},
-            }
-        ),
-        encoding="utf-8",
-    )
+    base_config = {
+        "id": "chess-open-v1",
+        "game_kind": "chess",
+        "reference_players": reference_players(),
+        "local_player_ids": {"ref-a": ref_a.id, "ref-b": ref_b.id},
+    }
+    config.write_text(json.dumps(base_config), encoding="utf-8")
     output = tmp_path / "version.json"
     result = run_cli(
         "freeze-benchmark",
@@ -178,3 +174,60 @@ def test_cli_freezes_benchmark_from_local_calibration_store(tmp_path) -> None:
     version = json.loads(output.read_text(encoding="utf-8"))
     assert version["id"] == "chess-open-v1"
     assert sum(version["frozen_reference_ratings"].values()) / 2 == pytest.approx(1500.0)
+
+    # Published output/version id is immutable: rerunning over it fails.
+    result = run_cli(
+        "freeze-benchmark",
+        "--data-dir",
+        str(data_dir),
+        "--config",
+        str(config),
+        "--output",
+        str(output),
+    )
+    assert result.returncode == 1
+    assert "immutable" in result.stderr or "exists" in result.stderr
+
+    # Endpoint/key fields are rejected at config top level without echoing values.
+    secret = "sk-config-secret"
+    leaky = dict(base_config)
+    leaky["base_url"] = secret
+    config.write_text(json.dumps(leaky), encoding="utf-8")
+    result = run_cli(
+        "freeze-benchmark",
+        "--data-dir",
+        str(data_dir),
+        "--config",
+        str(config),
+        "--output",
+        str(tmp_path / "new-version.json"),
+    )
+    assert result.returncode == 1
+    assert "base_url" in result.stderr
+    assert secret not in result.stderr
+    assert secret not in result.stdout
+
+
+def test_cli_rejects_malformed_game_kind_cleanly(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    payload = valid_submission()
+    payload["game_kind"] = "go"
+    write_submission(repo, "submissions/Alice/model-one.json", payload)
+    changed = tmp_path / "changed.txt"
+    changed.write_text("submissions/Alice/model-one.json\n", encoding="utf-8")
+
+    result = run_cli(
+        "validate",
+        "--repo-root",
+        str(repo),
+        "--author",
+        "Alice",
+        "--changed-files",
+        str(changed),
+        "--catalog",
+        str(CATALOG),
+    )
+
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "Game Kind" in result.stderr
