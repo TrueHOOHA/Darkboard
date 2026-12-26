@@ -118,7 +118,7 @@
       <label data-provider-field="openai_compatible" hidden>API 密钥<input name="api_key" type="password" autocomplete="off"><small>仅保留在当前服务进程，不写入数据库。</small></label>
       <label data-provider-field="mock">模拟着法（每行一个）<textarea name="script" rows="5" placeholder="f2f3&#10;g2g4"></textarea><small>仅用于无外部 API 的可复现演示与测试；wait:2 可模拟响应延迟。</small></label>
       <label>Temperature<input name="temperature" type="number" value="0" step="0.1" min="0" max="2"></label>
-      <label>最大输出 Tokens<input name="max_tokens" type="number" value="256" min="1" max="4096"></label>
+      <label>最大输出 Tokens<input name="max_tokens" type="number" value="{{ default_max_tokens }}" min="1" max="4096"></label>
     </div>
     <p class="form-error" role="alert" hidden></p><footer class="dialog-actions"><button class="secondary-button" type="button" data-close-dialog>取消</button><button class="primary-button" type="submit">保存配置</button></footer>
   </form>

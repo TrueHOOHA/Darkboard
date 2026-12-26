@@ -16,7 +16,12 @@ from darkboard.game_rules import (
     InvalidMoveError,
     game_spec,
 )
-from darkboard.players import AIPlayer, InfrastructureError, Message
+from darkboard.players import (
+    AIPlayer,
+    InfrastructureError,
+    Message,
+    TruncatedResponseError,
+)
 
 SYSTEM_PROMPT = CHESS_SYSTEM_PROMPT
 PROTOCOL_VERSION = CHESS_PROTOCOL_VERSION
@@ -153,6 +158,9 @@ class MatchService:
                 except TimeoutError:
                     self._record("timeout", actor, "Player response timed out.")
                     return self._forfeit(actor, TerminationReason.TIMEOUT)
+                except TruncatedResponseError as error:
+                    self._record("truncated_response", actor, str(error))
+                    return self._forfeit(actor, TerminationReason.REFUSAL)
                 except InfrastructureError as error:
                     self._record("infrastructure_error", "referee", str(error))
                     return self._result(

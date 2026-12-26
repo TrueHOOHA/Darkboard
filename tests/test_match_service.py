@@ -4,7 +4,7 @@ from collections.abc import Sequence
 import pytest
 
 from darkboard.match import MatchService, MatchStatus, Outcome, TerminationReason
-from darkboard.players import InfrastructureError, Message
+from darkboard.players import InfrastructureError, Message, TruncatedResponseError
 
 
 class ScriptedPlayer:
@@ -123,6 +123,31 @@ async def test_empty_response_is_a_refusal_forfeit() -> None:
     assert result.outcome is Outcome.BLACK_WIN
     assert result.reason is TerminationReason.REFUSAL
     assert result.plies == 0
+
+
+class TruncatedPlayer:
+    async def respond(self, messages: Sequence[Message]) -> str:
+        raise TruncatedResponseError(
+            "Provider response reached max_tokens=256 before returning a formal response."
+        )
+
+
+@pytest.mark.anyio
+async def test_token_limit_truncation_is_recorded_before_refusal_forfeit() -> None:
+    result = await MatchService(
+        white=TruncatedPlayer(),
+        black=ScriptedPlayer([]),
+    ).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.REFUSAL
+    assert result.plies == 0
+    truncated = [event for event in result.events if event.kind == "truncated_response"]
+    assert len(truncated) == 1
+    assert truncated[0].actor == "white"
+    assert "max_tokens=256" in truncated[0].content
+    assert result.events[-1].content == "completed:refusal"
 
 
 @pytest.mark.anyio

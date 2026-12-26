@@ -374,7 +374,7 @@ def test_console_transcript_download_carries_metadata_and_terminal_result(
         assert snapshot["model"] == "scripted-v1"
         assert snapshot["base_url"] == "https://api.openai.com/v1"
         assert snapshot["temperature"] == 0.0
-        assert snapshot["max_tokens"] == 256
+        assert snapshot["max_tokens"] == 2048
         assert snapshot["script"] == expected_scripts[displayed_name]
         assert isinstance(snapshot["id"], str) and snapshot["id"]
     assert "api_key" not in json.dumps(metadata).lower()

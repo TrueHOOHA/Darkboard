@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from darkboard.openai_player import OpenAICompatiblePlayer
-from darkboard.players import InfrastructureError, Message
+from darkboard.openai_player import DEFAULT_MAX_TOKENS, OpenAICompatiblePlayer
+from darkboard.players import InfrastructureError, Message, TruncatedResponseError
 
 
 @pytest.mark.anyio
@@ -276,7 +276,7 @@ async def test_defaults_target_openai_endpoint_and_generation_parameters() -> No
         "model": "gpt-default",
         "messages": [{"role": "user", "content": "Submit your move."}],
         "temperature": 0.0,
-        "max_tokens": 256,
+        "max_tokens": 2048,
     }
 
 
@@ -306,8 +306,71 @@ async def test_temperature_none_is_omitted_from_request() -> None:
     assert body == {
         "model": "gpt-test",
         "messages": [{"role": "user", "content": "Submit your move."}],
-        "max_tokens": 256,
+        "max_tokens": 2048,
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("content", [None, "", "   "])
+async def test_length_truncated_empty_response_raises_truncated_error(
+    content: str | None,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": content},
+                    }
+                ]
+            },
+        )
+
+    player = OpenAICompatiblePlayer(
+        model="gpt-test",
+        api_key="sk-test-secret",
+        max_tokens=128,
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(TruncatedResponseError) as excinfo:
+        await player.respond((Message("user", "Submit your move."),))
+    await player.close()
+
+    assert "max_tokens=128" in str(excinfo.value)
+
+
+@pytest.mark.anyio
+async def test_length_truncated_non_empty_content_is_left_for_referee_validation() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": "b1c3? Wait need decide."},
+                    }
+                ]
+            },
+        )
+
+    player = OpenAICompatiblePlayer(
+        model="gpt-test",
+        api_key="sk-test-secret",
+        transport=httpx.MockTransport(handler),
+    )
+
+    reply = await player.respond((Message("user", "Submit your move."),))
+    await player.close()
+
+    assert reply == "b1c3? Wait need decide."
+
+
+def test_default_max_tokens_is_generous_for_reasoning_models() -> None:
+    assert DEFAULT_MAX_TOKENS == 2048
 
 
 @pytest.mark.anyio

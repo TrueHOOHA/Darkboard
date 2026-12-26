@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from darkboard.domain import GameKind
 from darkboard.game_rules import GAME_SPECS, game_spec
+from darkboard.openai_player import DEFAULT_MAX_TOKENS
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import (
     MatchOrigin,
@@ -28,6 +29,7 @@ from darkboard.store import Store
 PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
 TEMPLATES.env.globals["game_spec"] = game_spec
+TEMPLATES.env.globals["default_max_tokens"] = DEFAULT_MAX_TOKENS
 MATRIX_GAME_KINDS = tuple(GAME_SPECS)
 
 
@@ -38,7 +40,7 @@ class PlayerRequest(BaseModel):
     base_url: str = "https://api.openai.com/v1"
     api_key: SecretStr | None = None
     temperature: float | None = 0.0
-    max_tokens: int = Field(default=256, ge=1, le=4096)
+    max_tokens: int = Field(default=DEFAULT_MAX_TOKENS, ge=1, le=4096)
     script: str = ""
 
 
