@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -17,6 +18,8 @@ from darkboard.match import (
 )
 from darkboard.storage.database import Database, ensure_columns
 from darkboard.storage.records import (
+    CompletedPair,
+    CompletedPairGame,
     MatchOrigin,
     MatchRecord,
     build_match_metadata,
@@ -466,6 +469,75 @@ class MatchStore:
                     candidate_id,
                 ),
             )
+
+    def completed_pairs(
+        self,
+        *,
+        game_kind: GameKind | str,
+        rating_version_id: str | None = None,
+        purpose: MatchPurpose | str | None = None,
+        player_ids: Sequence[str] | None = None,
+    ) -> list[CompletedPair]:
+        kind = GameKind.parse(game_kind)
+        conditions = ["m.game_kind = ?", "m.white_id != m.black_id"]
+        parameters: list[Any] = [kind.value]
+        if rating_version_id is not None:
+            conditions.append("m.rating_version_id = ?")
+            parameters.append(rating_version_id)
+        if purpose is not None:
+            resolved_purpose = MatchPurpose.parse(purpose)
+            conditions.append("m.purpose = ?")
+            parameters.append(resolved_purpose.value)
+        if player_ids is not None:
+            ids = list(dict.fromkeys(player_ids))
+            if not ids:
+                return []
+            placeholders = ", ".join("?" for _ in ids)
+            conditions.append(f"m.white_id IN ({placeholders}) AND m.black_id IN ({placeholders})")
+            parameters.extend(ids)
+            parameters.extend(ids)
+        with self._database.read() as connection:
+            matches = self._select_matches_locked(
+                connection,
+                where=" AND ".join(conditions),
+                parameters=parameters,
+            )
+            grouped: dict[str, list[MatchRecord]] = defaultdict(list)
+            for match in matches:
+                grouped[match.pair_id].append(match)
+            pairs: list[CompletedPair] = []
+            for pair_id in sorted(grouped):
+                pair_matches = grouped[pair_id]
+                if len(pair_matches) != 2:
+                    continue
+                if any(match.status != "completed" for match in pair_matches):
+                    continue
+                first, second = pair_matches
+                if (first.white_id, first.black_id) != (second.black_id, second.white_id):
+                    continue
+                rows = connection.execute(
+                    "SELECT match_id, move_uci FROM events "
+                    "WHERE kind = 'move' AND move_uci IS NOT NULL AND match_id IN (?, ?) "
+                    "ORDER BY match_id, sequence",
+                    (first.id, second.id),
+                ).fetchall()
+                moves: dict[str, list[str]] = defaultdict(list)
+                for row in rows:
+                    moves[row["match_id"]].append(row["move_uci"])
+                ordered = sorted(pair_matches, key=lambda item: item.white_id)
+                pairs.append(
+                    CompletedPair(
+                        pair_id=pair_id,
+                        games=tuple(
+                            CompletedPairGame(
+                                match=match,
+                                moves=tuple(moves.get(match.id, ())),
+                            )
+                            for match in ordered
+                        ),
+                    )
+                )
+        return pairs
 
     def effective_match_count(self, version_id: str) -> int:
         with self._database.read() as connection:

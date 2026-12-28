@@ -48,6 +48,18 @@ class MatchRecord:
 
 
 @dataclass(frozen=True)
+class CompletedPairGame:
+    match: MatchRecord
+    moves: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CompletedPair:
+    pair_id: str
+    games: tuple[CompletedPairGame, ...]
+
+
+@dataclass(frozen=True)
 class RatingVersionRecord:
     id: str
     name: str
