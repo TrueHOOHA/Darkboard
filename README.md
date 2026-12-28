@@ -123,6 +123,7 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 - 提交文件位于 `submissions/<github-username>/<model-slug>.json`。GitHub Actions 会校验 schema、禁止字段、目录归属、棋法重放、终局一致性、每个参考 AI 的 Paired Match 覆盖、重复对局，并用仓库评分引擎统一重算 Elo；校验失败 PR 不能合并。
 - 合并后由 GitHub Actions 生成按 **Game Kind** 与 **Public Rating Version** 隔离的 GitHub Pages 静态 **Community Leaderboard** 与机器可读 JSON；参考模型单列锚点区，每条提交独立成行。
 - 模型身份由贡献者自证，离线校验只保证内部一致与评分可复算；维护者保留抽查与拒绝权。首期不提供在线评测服务。
+- 仓库内提供基于正式公共基准的示例提交 [`submissions/TrueHOOHA/deepseek-v4-pro.json`](submissions/TrueHOOHA/deepseek-v4-pro.json)，可直接用 CI 同一入口校验并生成预览。
 
 完整贡献步骤、隐私边界与维护者发布参考池的流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。校验与生成排行榜的 CI/维护者入口为 `python -m darkboard.community_ci`（`validate`、`build-site`、`freeze-benchmark`）；它属于仓库自动化工具，不是面向贡献者的命令行业务界面。
 

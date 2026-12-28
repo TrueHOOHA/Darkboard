@@ -19,6 +19,21 @@ Darkboard 的 **Community Leaderboard** 由公开仓库的 Pull Request 汇总�
    - 下载生成的 JSON 文件，并放到 `submissions/<github-username>/<model-slug>.json`。
 6. 在公开 GitHub 仓库发起 PR。GitHub Actions 会运行与本地相同的 Community 校验入口；校验失败时 PR 检查失败，错误会指出具体字段或规则问题。合并后 GitHub Actions 自动生成 GitHub Pages 排行榜与 `leaderboard.json`。
 
+## 示例提交
+
+仓库内提供了一份由上述流程导出的示例提交：[`submissions/TrueHOOHA/deepseek-v4-pro.json`](submissions/TrueHOOHA/deepseek-v4-pro.json)，基于正式公共基准 `chess-sxzq3-v1`，包含对两个公开参考模型各一组 Paired Match（共 4 盘合法对局）。可在本地用与 CI 相同的入口验证完整链路：
+
+```bash
+printf 'submissions/TrueHOOHA/deepseek-v4-pro.json\n' > changed-files.txt
+python -m darkboard.community_ci validate \
+  --repo-root . \
+  --author TrueHOOHA \
+  --changed-files changed-files.txt
+python -m darkboard.community_ci build-site --repo-root . --output site
+```
+
+不同 Game Kind 或 Public Rating Version 需要分别导出并提交，各自成行；文件名由 Public Model Label 生成，同一显示标签跨棋种或版本提交时请使用可区分的 Public Model Label。排行榜按棋种与版本分区展示，不跨棋种或版本合并。
+
 ## 可公开与必须保密的内容
 
 **Community Submission 中包含：**
