@@ -1,4 +1,148 @@
 {
   "schema_version": 1,
-  "versions": []
+  "versions": [
+    {
+      "calibration_games": [
+        {
+          "black_id": "glm-5.3",
+          "fingerprint": "ea749940eee21e2ff38788cec0278b90c5f50db739417fd2ae147c64f9b55361",
+          "moves": [
+            "e2e4",
+            "e7e5",
+            "g1f3",
+            "b8c6",
+            "f1b5",
+            "a7a6",
+            "b5a4",
+            "g8f6",
+            "e1g1",
+            "f8e7",
+            "f1e1",
+            "b7b5",
+            "a4b3",
+            "d7d6",
+            "c2c3",
+            "e8g8",
+            "d2d4",
+            "e5d4",
+            "c3d4",
+            "a6a5",
+            "b1d2",
+            "c8b7"
+          ],
+          "outcome": "black_win",
+          "pair_id": "f50e0113bfb94353afe7ca2f282ffd62",
+          "plies": 22,
+          "reason": "refusal",
+          "white_id": "deepseek-v4.1-flash"
+        },
+        {
+          "black_id": "deepseek-v4.1-flash",
+          "fingerprint": "5e5922727da38208e58f349b0d7c0ce4a221fc7d1a5d1ebe360ba183aa95e22f",
+          "moves": [
+            "e2e4",
+            "e7e5",
+            "g1f3",
+            "b8c6",
+            "f1b5",
+            "a7a6",
+            "b5a4",
+            "g8f6"
+          ],
+          "outcome": "black_win",
+          "pair_id": "f50e0113bfb94353afe7ca2f282ffd62",
+          "plies": 8,
+          "reason": "illegal_moves",
+          "white_id": "glm-5.3"
+        }
+      ],
+      "frozen_reference_ratings": {
+        "deepseek-v4.1-flash": 1500.0,
+        "glm-5.3": 1500.0
+      },
+      "game_kind": "chess",
+      "id": "chess-sxzq3-v1",
+      "protocol_version": "darkboard-blind-chess-v1",
+      "reference_players": [
+        {
+          "display_name": "DeepSeek V4.1 Flash",
+          "id": "deepseek-v4.1-flash",
+          "max_tokens": 2048,
+          "model": "aliyun/deepseek-v4-flash",
+          "quantization": "unspecified",
+          "temperature": 0.0
+        },
+        {
+          "display_name": "GLM 5.3",
+          "id": "glm-5.3",
+          "max_tokens": 2048,
+          "model": "cloud/glm-latest",
+          "quantization": "unspecified",
+          "temperature": 0.0
+        }
+      ]
+    },
+    {
+      "calibration_games": [
+        {
+          "black_id": "glm-5.3",
+          "fingerprint": "e444b50ab8966ba2d7b8ecc062cb296ce6825810bfea9ce859530ce695e7fce2",
+          "moves": [
+            "h2e2",
+            "h9g7",
+            "b0c2"
+          ],
+          "outcome": "white_win",
+          "pair_id": "ededf85f1aa044448575a0b1495b44c8",
+          "plies": 3,
+          "reason": "illegal_moves",
+          "white_id": "deepseek-v4.1-flash"
+        },
+        {
+          "black_id": "deepseek-v4.1-flash",
+          "fingerprint": "d0806164a4dab774a419776b949ad1f9589387549b652a8226601fff93bfc070",
+          "moves": [
+            "h2e2",
+            "h7e7",
+            "h0g2",
+            "h9g7",
+            "i0h0",
+            "i9h9",
+            "b0c2",
+            "b9c7"
+          ],
+          "outcome": "black_win",
+          "pair_id": "ededf85f1aa044448575a0b1495b44c8",
+          "plies": 8,
+          "reason": "refusal",
+          "white_id": "glm-5.3"
+        }
+      ],
+      "frozen_reference_ratings": {
+        "deepseek-v4.1-flash": 1780.511633405484,
+        "glm-5.3": 1219.488366594516
+      },
+      "game_kind": "xiangqi",
+      "id": "xiangqi-sxzq3-v1",
+      "protocol_version": "darkboard-blind-xiangqi-v1",
+      "reference_players": [
+        {
+          "display_name": "DeepSeek V4.1 Flash",
+          "id": "deepseek-v4.1-flash",
+          "max_tokens": 2048,
+          "model": "aliyun/deepseek-v4-flash",
+          "quantization": "unspecified",
+          "temperature": 0.0
+        },
+        {
+          "display_name": "GLM 5.3",
+          "id": "glm-5.3",
+          "max_tokens": 2048,
+          "model": "cloud/glm-latest",
+          "quantization": "unspecified",
+          "temperature": 0.0
+        }
+      ]
+    }
+  ]
 }
