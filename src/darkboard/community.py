@@ -25,7 +25,6 @@ from darkboard.store import Store
 
 BENCHMARK_SCHEMA_VERSION = 1
 SUBMISSION_SCHEMA_VERSION = 1
-MAX_PLIES = 300
 DEFAULT_ANCHOR = 1500.0
 COMMUNITY_VERSION_PREFIX = "community:"
 
@@ -43,6 +42,7 @@ _NATURAL_REASONS = frozenset(
         TerminationReason.PERPETUAL_CHECK,
         TerminationReason.MOVE_COUNT_DRAW,
         TerminationReason.AUTOMATIC_DRAW,
+        TerminationReason.SCORING,
     }
 )
 _FORFEIT_REASONS = frozenset(
@@ -160,10 +160,11 @@ def verify_replayed_game(
 ) -> None:
     """Replay one game through the Game Kind rules and verify its result."""
     kind = _parse_game_kind(game_kind)
+    max_plies = game_spec(kind).max_plies
     _require_non_negative_int(plies, "plies")
     if plies != len(moves):
         raise CommunityError("plies does not match move count")
-    if plies > MAX_PLIES:
+    if plies > max_plies:
         raise CommunityError("plies exceeds move limit")
     try:
         outcome_value = Outcome(outcome)
@@ -190,7 +191,7 @@ def verify_replayed_game(
 
     automatic = rules.automatic_result()
     if reason_value is TerminationReason.MOVE_LIMIT:
-        if automatic is not None or plies < MAX_PLIES or outcome_value is not Outcome.DRAW:
+        if automatic is not None or plies < max_plies or outcome_value is not Outcome.DRAW:
             raise CommunityError("move limit result does not match replayed position")
         return
     if reason_value in _NATURAL_REASONS:
@@ -203,7 +204,7 @@ def verify_replayed_game(
         return
     if automatic is not None:
         raise CommunityError("forfeit recorded after game already ended")
-    if plies >= MAX_PLIES:
+    if plies >= max_plies:
         raise CommunityError("forfeit recorded after move limit")
     expected_winner = Outcome.BLACK_WIN if rules.to_move == "white" else Outcome.WHITE_WIN
     if outcome_value is not expected_winner:

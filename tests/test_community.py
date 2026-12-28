@@ -8,6 +8,7 @@ from darkboard.community import (
     CommunityService,
     build_benchmark_version,
     game_fingerprint,
+    verify_replayed_game,
 )
 from darkboard.domain import GameKind, Outcome, TerminationReason
 from darkboard.match import MatchEvent, MatchResult, MatchStatus
@@ -74,6 +75,36 @@ def build_chess_version(
         reference_players=players or reference_players(),
         calibration_games=games or calibration_games(),
     )
+
+
+def test_verify_replayed_game_uses_go_scoring_reason_and_max_plies() -> None:
+    verify_replayed_game(
+        "go",
+        ("pass", "pass"),
+        outcome="black_win",
+        reason="scoring",
+        plies=2,
+    )
+
+    columns = "abcdefghjklmnopqrst"
+    stone_moves = [f"{columns[index % 19]}{index // 19 + 1}" for index in range(300)]
+    moves = [move for stone in stone_moves for move in ("pass", stone)]
+    assert len(moves) == 600
+    verify_replayed_game(
+        "go",
+        moves,
+        outcome="draw",
+        reason="move_limit",
+        plies=600,
+    )
+    with pytest.raises(CommunityError, match="exceeds move limit"):
+        verify_replayed_game(
+            "go",
+            [*moves, "pass"],
+            outcome="draw",
+            reason="move_limit",
+            plies=601,
+        )
 
 
 def test_freeze_reference_pool_anchors_average_at_1500() -> None:

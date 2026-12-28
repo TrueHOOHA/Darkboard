@@ -16,10 +16,10 @@ def _parse_fen(fen: str) -> tuple[list[list[str]], str]:
     parts = fen.split()
     if len(parts) != 4:
         raise ValueError("go FEN must have four fields")
-    placement, turn, first, second = parts
+    placement, turn, counter_first, counter_second = parts
     if turn not in ("b", "w"):
         raise ValueError("go FEN turn must be 'b' or 'w'")
-    if (first, second) != ("0", "1"):
+    if (counter_first, counter_second) != ("0", "1"):
         raise ValueError("go FEN counters must be 0 1")
     rows = placement.split("/")
     if len(rows) != 19:
@@ -62,26 +62,20 @@ class GoPosition:
         self._consecutive_passes = 0
         self._positions = {self._placement()}
         self._result: Adjudication | None = None
-        self._initial_fen = self.fen()
 
     @property
     def plies(self) -> int:
         return self._plies
 
     @property
-    def initial_fen(self) -> str:
-        return self._initial_fen
-
-    @property
     def to_move(self) -> str:
         return "white" if self._turn == "b" else "black"
 
-    @property
-    def result(self) -> Adjudication | None:
-        return self._result
-
     def automatic_result(self) -> Adjudication | None:
         return self._result
+
+    def _flip_turn(self) -> None:
+        self._turn = "w" if self._turn == "b" else "b"
 
     def _placement(self) -> str:
         return "/".join("".join(row) for row in self._board)
@@ -148,7 +142,7 @@ class GoPosition:
             raise InvalidMoveError("game is already over")
         if command == "pass":
             self._consecutive_passes += 1
-            self._turn = "w" if self._turn == "b" else "b"
+            self._flip_turn()
             self._plies += 1
             if self._consecutive_passes >= 2:
                 self._result = self._score_current_board()
@@ -181,6 +175,6 @@ class GoPosition:
             raise InvalidMoveError("positional superko violation")
         self._positions.add(placement)
         self._consecutive_passes = 0
-        self._turn = "w" if self._turn == "b" else "b"
+        self._flip_turn()
         self._plies += 1
         return AppliedMove(move_text=command, notation=None, position=self.fen())
