@@ -17,6 +17,7 @@ from darkboard.community import (
     COMMUNITY_VERSION_PREFIX,
     CommunityCatalog,
     CommunityError,
+    CommunityErrorCode,
     CommunityService,
 )
 from darkboard.domain import GameKind
@@ -37,6 +38,37 @@ TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
 TEMPLATES.env.globals["game_spec"] = game_spec
 TEMPLATES.env.globals["default_max_tokens"] = DEFAULT_MAX_TOKENS
 MATRIX_GAME_KINDS = tuple(GAME_SPECS)
+
+_COMMUNITY_ERROR_MESSAGES = {
+    CommunityErrorCode.INVALID_DATA: "提交数据或本地配置不符合社区规则。",
+    CommunityErrorCode.FORBIDDEN_FIELD: "包含禁止或未知字段。",
+    CommunityErrorCode.REFERENCE_CONFIG_MISMATCH: (
+        "参考 AI Player 的模型或生成参数与公开参考配置不一致。"
+    ),
+    CommunityErrorCode.MISSING_REFERENCE_COVERAGE: (
+        "每个参考 AI 至少需要一组已完成的 Paired Match。"
+    ),
+    CommunityErrorCode.NO_COMMUNITY_MATCHES: (
+        "尚未找到符合条件的社区跑分对局，请先完成社区 Paired Match。"
+    ),
+    CommunityErrorCode.UNKNOWN_VERSION: "未知的 Public Rating Version。",
+    CommunityErrorCode.PROTOCOL_MISMATCH: "协议版本与 Public Rating Version 不一致。",
+    CommunityErrorCode.GAME_KIND_MISMATCH: "棋种与 Public Rating Version 不一致或不受支持。",
+    CommunityErrorCode.SUBMISSION_OWNERSHIP: "GitHub 用户名、目录归属或提交路径不合法。",
+    CommunityErrorCode.DISPLAY_NAME_INVALID: "公开显示名不合法。",
+    CommunityErrorCode.MODEL_LABEL_INVALID: "Public Model Label 不合法。",
+    CommunityErrorCode.CANDIDATE_INVALID: "候选 AI Player 不存在，或同时被用作参考 AI Player。",
+    CommunityErrorCode.REFERENCE_BINDING: "参考 AI 绑定不完整，或与公开参考配置不一致。",
+    CommunityErrorCode.SCHEMA_VERSION: "提交文件 schema_version 不受支持。",
+}
+
+
+def localize_community_error(error: CommunityError) -> str:
+    if error.code is CommunityErrorCode.FORBIDDEN_FIELD and error.subject:
+        return f"包含禁止或未知字段 {error.subject}。"
+    return _COMMUNITY_ERROR_MESSAGES.get(
+        error.code, _COMMUNITY_ERROR_MESSAGES[CommunityErrorCode.INVALID_DATA]
+    )
 
 
 class PlayerRequest(BaseModel):
@@ -119,38 +151,6 @@ def create_app(
             return GameKind.parse(value)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
-
-    def localize_community_error(error: CommunityError) -> str:
-        message = str(error)
-        marker = "forbidden or unknown field: "
-        if marker in message:
-            field = message.split(marker, 1)[1]
-            return f"包含禁止或未知字段 {field}。"
-        if "does not match the public reference configuration" in message:
-            return "参考 AI Player 的模型或生成参数与公开参考配置不一致。"
-        if "must cover every reference player" in message:
-            return "每个参考 AI 至少需要一组已完成的 Paired Match。"
-        if "must be a non-empty list" in message or "no completed calibration" in message:
-            return "尚未找到符合条件的社区跑分对局，请先完成社区 Paired Match。"
-        if "unknown Public Rating Version" in message:
-            return "未知的 Public Rating Version。"
-        if "protocol_version" in message or "protocol" in message:
-            return "协议版本与 Public Rating Version 不一致。"
-        if "game_kind" in message or "Game Kind" in message:
-            return "棋种与 Public Rating Version 不一致或不受支持。"
-        if "github_username" in message or "submission path" in message or "PR author" in message:
-            return "GitHub 用户名、目录归属或提交路径不合法。"
-        if "display_name" in message:
-            return "公开显示名不合法。"
-        if "model_label" in message or "model slug" in message:
-            return "Public Model Label 不合法。"
-        if "candidate AI Player" in message:
-            return "候选 AI Player 不存在，或同时被用作参考 AI Player。"
-        if "reference" in message:
-            return "参考 AI 绑定不完整，或与公开参考配置不一致。"
-        if "schema_version" in message:
-            return "提交文件 schema_version 不受支持。"
-        return "提交数据或本地配置不符合社区规则。"
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

@@ -5,6 +5,7 @@ import pytest
 from darkboard.community import (
     CommunityCatalog,
     CommunityError,
+    CommunityErrorCode,
     CommunityService,
     build_benchmark_version,
     game_fingerprint,
@@ -14,6 +15,7 @@ from darkboard.domain import GameKind, Outcome, TerminationReason
 from darkboard.match import MatchEvent, MatchResult, MatchStatus
 from darkboard.storage.records import MatchOrigin, PlayerRecord
 from darkboard.store import Store
+from darkboard.web import localize_community_error
 
 CHESS_WHITE_MATE = ("e2e4", "f7f6", "d2d4", "g7g5", "d1h5")
 CHESS_BLACK_MATE = ("f2f3", "e7e5", "g2g4", "d8h4")
@@ -250,6 +252,64 @@ def valid_submission() -> dict[str, object]:
             game_record("p2", "black", "ref-b", "white_win", "checkmate", CHESS_WHITE_MATE),
         ],
     }
+
+
+def test_community_error_codes_drive_localized_messages() -> None:
+    service = submission_service()
+    relative = "submissions/Alice/model-one.json"
+
+    forbidden = valid_submission()
+    forbidden["api_key"] = "sk-super-secret-value"
+    with pytest.raises(CommunityError) as forbidden_error:
+        service.validate_submission(forbidden, relative_path=relative)
+    assert forbidden_error.value.code is CommunityErrorCode.FORBIDDEN_FIELD
+    assert forbidden_error.value.subject == "api_key"
+    localized = localize_community_error(forbidden_error.value)
+    assert localized == "包含禁止或未知字段 api_key。"
+    assert "sk-super-secret-value" not in localized
+
+    partial = valid_submission()
+    partial["games"] = partial["games"][:2]
+    with pytest.raises(CommunityError) as coverage_error:
+        service.validate_submission(partial, relative_path=relative)
+    assert coverage_error.value.code is CommunityErrorCode.MISSING_REFERENCE_COVERAGE
+    assert "Paired Match" in localize_community_error(coverage_error.value)
+
+    bad_protocol = valid_submission()
+    bad_protocol["protocol_version"] = "darkboard-blind-xiangqi-v1"
+    with pytest.raises(CommunityError) as protocol_error:
+        service.validate_submission(bad_protocol, relative_path=relative)
+    assert protocol_error.value.code is CommunityErrorCode.PROTOCOL_MISMATCH
+
+    bad_kind = valid_submission()
+    bad_kind["game_kind"] = "xiangqi"
+    with pytest.raises(CommunityError) as kind_error:
+        service.validate_submission(bad_kind, relative_path=relative)
+    assert kind_error.value.code is CommunityErrorCode.GAME_KIND_MISMATCH
+
+    unknown_version = valid_submission()
+    unknown_version["public_rating_version"] = "missing-version"
+    with pytest.raises(CommunityError) as version_error:
+        service.validate_submission(unknown_version, relative_path=relative)
+    assert version_error.value.code is CommunityErrorCode.UNKNOWN_VERSION
+    assert localize_community_error(version_error.value) == "未知的 Public Rating Version。"
+
+    bad_schema = valid_submission()
+    bad_schema["schema_version"] = 2
+    with pytest.raises(CommunityError) as schema_error:
+        service.validate_submission(bad_schema, relative_path=relative)
+    assert schema_error.value.code is CommunityErrorCode.SCHEMA_VERSION
+
+    ownership = valid_submission()
+    ownership["github_username"] = "Bob"
+    with pytest.raises(CommunityError) as ownership_error:
+        service.validate_submission(ownership, relative_path=relative)
+    assert ownership_error.value.code is CommunityErrorCode.SUBMISSION_OWNERSHIP
+
+    assert CommunityError("generic").code is CommunityErrorCode.INVALID_DATA
+    assert (
+        localize_community_error(CommunityError("generic")) == "提交数据或本地配置不符合社区规则。"
+    )
 
 
 def test_valid_submission_is_recomputed_against_frozen_references() -> None:

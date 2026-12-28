@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -74,8 +75,38 @@ _CALIBRATION_KEYS = frozenset(
 )
 
 
+class CommunityErrorCode(StrEnum):
+    """Closed reason catalogue for community failures."""
+
+    INVALID_DATA = "invalid_data"
+    FORBIDDEN_FIELD = "forbidden_field"
+    REFERENCE_CONFIG_MISMATCH = "reference_config_mismatch"
+    MISSING_REFERENCE_COVERAGE = "missing_reference_coverage"
+    NO_COMMUNITY_MATCHES = "no_community_matches"
+    UNKNOWN_VERSION = "unknown_version"
+    PROTOCOL_MISMATCH = "protocol_mismatch"
+    GAME_KIND_MISMATCH = "game_kind_mismatch"
+    SUBMISSION_OWNERSHIP = "submission_ownership"
+    DISPLAY_NAME_INVALID = "display_name_invalid"
+    MODEL_LABEL_INVALID = "model_label_invalid"
+    CANDIDATE_INVALID = "candidate_invalid"
+    REFERENCE_BINDING = "reference_binding"
+    SCHEMA_VERSION = "schema_version"
+
+
 class CommunityError(ValueError):
     """A Public Reference Pool, Community Submission, or leaderboard problem."""
+
+    def __init__(
+        self,
+        message: str,
+        code: CommunityErrorCode = CommunityErrorCode.INVALID_DATA,
+        *,
+        subject: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.subject = subject
 
 
 def _require_mapping(value: Any, label: str) -> Mapping[str, Any]:
@@ -123,13 +154,19 @@ def _parse_game_kind(value: Any, label: str = "game_kind") -> GameKind:
     try:
         return GameKind.parse(value)
     except ValueError:
-        raise CommunityError("unsupported Game Kind") from None
+        raise CommunityError(
+            "unsupported Game Kind", CommunityErrorCode.GAME_KIND_MISMATCH
+        ) from None
 
 
 def _check_keys(mapping: Mapping[str, Any], allowed: frozenset[str], label: str) -> None:
     for key in mapping:
         if not isinstance(key, str) or key not in allowed:
-            raise CommunityError(f"{label} contains forbidden or unknown field: {key}")
+            raise CommunityError(
+                f"{label} contains forbidden or unknown field: {key}",
+                CommunityErrorCode.FORBIDDEN_FIELD,
+                subject=key,
+            )
 
 
 def game_fingerprint(
@@ -435,7 +472,10 @@ def verify_public_benchmark_version(version: PublicRatingVersion) -> None:
         raise CommunityError("Public Rating Version id has an invalid format")
     spec = game_spec(version.game_kind)
     if version.protocol_version != spec.protocol_version:
-        raise CommunityError("protocol_version does not match the Game Kind protocol")
+        raise CommunityError(
+            "protocol_version does not match the Game Kind protocol",
+            CommunityErrorCode.PROTOCOL_MISMATCH,
+        )
     reference_ids = version.reference_ids
     if len(reference_ids) != 2 or len(set(reference_ids)) != 2:
         raise CommunityError("Public Reference Pool requires exactly two reference players")
@@ -582,7 +622,9 @@ class CommunityCatalog:
         for version in self._versions:
             if version.id == version_id:
                 return version
-        raise CommunityError(f"unknown Public Rating Version: {version_id}")
+        raise CommunityError(
+            f"unknown Public Rating Version: {version_id}", CommunityErrorCode.UNKNOWN_VERSION
+        )
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> CommunityCatalog:
@@ -696,25 +738,34 @@ def parse_submission_path(relative_path: str) -> tuple[str, str]:
     parts = normalized.split("/")
     if len(parts) != 3 or parts[0] != "submissions":
         raise CommunityError(
-            "submission path must be submissions/<github-username>/<model-slug>.json"
+            "submission path must be submissions/<github-username>/<model-slug>.json",
+            CommunityErrorCode.SUBMISSION_OWNERSHIP,
         )
     owner, filename = parts[1], parts[2]
     if _GITHUB_USER_PATTERN.fullmatch(owner) is None:
-        raise CommunityError("submission path has an invalid GitHub username directory")
+        raise CommunityError(
+            "submission path has an invalid GitHub username directory",
+            CommunityErrorCode.SUBMISSION_OWNERSHIP,
+        )
     if not filename.endswith(".json"):
         raise CommunityError(
-            "submission path must be submissions/<github-username>/<model-slug>.json"
+            "submission path must be submissions/<github-username>/<model-slug>.json",
+            CommunityErrorCode.SUBMISSION_OWNERSHIP,
         )
     slug = filename[:-5]
     if _ID_PATTERN.fullmatch(slug) is None:
-        raise CommunityError("submission path has an invalid model slug")
+        raise CommunityError(
+            "submission path has an invalid model slug", CommunityErrorCode.SUBMISSION_OWNERSHIP
+        )
     return owner, slug
 
 
 def _slugify_model_label(model_label: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", model_label.casefold()).strip("-")
     if not slug:
-        raise CommunityError("model_label cannot produce a model slug")
+        raise CommunityError(
+            "model_label cannot produce a model slug", CommunityErrorCode.MODEL_LABEL_INVALID
+        )
     return slug[:60].rstrip("-") or "model"
 
 
@@ -751,12 +802,17 @@ class CommunityService:
     ) -> ValidatedSubmission:
         owner, slug = parse_submission_path(relative_path)
         if expected_owner is not None and owner.casefold() != expected_owner.casefold():
-            raise CommunityError("submission path does not belong to the PR author")
+            raise CommunityError(
+                "submission path does not belong to the PR author",
+                CommunityErrorCode.SUBMISSION_OWNERSHIP,
+            )
         data = _require_mapping(payload, "submission")
         _check_keys(data, _SUBMISSION_KEYS, "submission")
         schema_version = data.get("schema_version")
         if isinstance(schema_version, bool) or schema_version != SUBMISSION_SCHEMA_VERSION:
-            raise CommunityError("unsupported submission schema_version")
+            raise CommunityError(
+                "unsupported submission schema_version", CommunityErrorCode.SCHEMA_VERSION
+            )
         display_name = _require_str(data, "display_name", label="submission", max_length=80)
         github_username = data.get("github_username")
         if github_username is not None:
@@ -764,10 +820,14 @@ class CommunityService:
                 not isinstance(github_username, str)
                 or _GITHUB_USER_PATTERN.fullmatch(github_username) is None
             ):
-                raise CommunityError("submission.github_username has an invalid format")
+                raise CommunityError(
+                    "submission.github_username has an invalid format",
+                    CommunityErrorCode.SUBMISSION_OWNERSHIP,
+                )
             if github_username.casefold() != owner.casefold():
                 raise CommunityError(
-                    "submission.github_username must match the GitHub directory owner"
+                    "submission.github_username must match the GitHub directory owner",
+                    CommunityErrorCode.SUBMISSION_OWNERSHIP,
                 )
         model_label = _require_str(data, "model_label", label="submission", max_length=120)
         raw_kind = data.get("game_kind")
@@ -777,17 +837,24 @@ class CommunityService:
             raise CommunityError("submission.public_rating_version must be text")
         benchmark = self._catalog.get(raw_version)
         if benchmark.game_kind is not game_kind:
-            raise CommunityError("submission.game_kind does not match the Public Rating Version")
+            raise CommunityError(
+                "submission.game_kind does not match the Public Rating Version",
+                CommunityErrorCode.GAME_KIND_MISMATCH,
+            )
         protocol_version = _require_str(
             data, "protocol_version", label="submission", max_length=120
         )
         if protocol_version != benchmark.protocol_version:
             raise CommunityError(
-                "submission.protocol_version does not match the Public Rating Version"
+                "submission.protocol_version does not match the Public Rating Version",
+                CommunityErrorCode.PROTOCOL_MISMATCH,
             )
         raw_games = data.get("games")
         if not isinstance(raw_games, list) or not raw_games:
-            raise CommunityError("submission.games must be a non-empty list")
+            raise CommunityError(
+                "submission.games must be a non-empty list",
+                CommunityErrorCode.NO_COMMUNITY_MATCHES,
+            )
         games = tuple(self._validate_game(game, benchmark) for game in raw_games)
         self._validate_game_pairs(games, benchmark)
         candidate_id = f"{owner}/{slug}"
@@ -822,7 +889,8 @@ class CommunityService:
         ):
             raise CommunityError(
                 f"local AI Player for reference {reference_id} "
-                "does not match the public reference configuration"
+                "does not match the public reference configuration",
+                CommunityErrorCode.REFERENCE_CONFIG_MISMATCH,
             )
 
     def _validate_reference_bindings(
@@ -832,16 +900,25 @@ class CommunityService:
         reference_player_ids: Mapping[str, str],
     ) -> dict[str, str]:
         if set(reference_player_ids) != set(benchmark.reference_ids):
-            raise CommunityError("reference_player_ids must bind every public reference player")
+            raise CommunityError(
+                "reference_player_ids must bind every public reference player",
+                CommunityErrorCode.REFERENCE_BINDING,
+            )
         local_ids = list(reference_player_ids.values())
         if len(set(local_ids)) != len(local_ids):
-            raise CommunityError("each public reference must bind a distinct local AI Player")
+            raise CommunityError(
+                "each public reference must bind a distinct local AI Player",
+                CommunityErrorCode.REFERENCE_BINDING,
+            )
         local_to_reference: dict[str, str] = {}
         for reference_id, local_id in reference_player_ids.items():
             reference = benchmark.reference_player(reference_id)
             local_player = store.players.get(local_id)
             if local_player is None:
-                raise CommunityError(f"local AI Player for reference {reference_id} does not exist")
+                raise CommunityError(
+                    f"local AI Player for reference {reference_id} does not exist",
+                    CommunityErrorCode.REFERENCE_BINDING,
+                )
             self._check_local_reference_config(local_player, reference, reference_id)
             local_to_reference[local_id] = reference_id
         return local_to_reference
@@ -871,11 +948,15 @@ class CommunityService:
         for existing in store.ratings.list_versions():
             if existing.name == name:
                 if existing.game_kind is not benchmark.game_kind:
-                    raise CommunityError("local community rating version has a different Game Kind")
+                    raise CommunityError(
+                        "local community rating version has a different Game Kind",
+                        CommunityErrorCode.GAME_KIND_MISMATCH,
+                    )
                 members = {member.id for member in store.ratings.reference_members(existing.id)}
                 if members != set(local_to_reference):
                     raise CommunityError(
-                        "local community rating version has different reference bindings"
+                        "local community rating version has different reference bindings",
+                        CommunityErrorCode.REFERENCE_BINDING,
                     )
                 return existing
         version = store.ratings.create_version(
@@ -917,19 +998,30 @@ class CommunityService:
         display = display_name.strip()
         label = model_label.strip()
         if not display:
-            raise CommunityError("display_name must not be empty")
+            raise CommunityError(
+                "display_name must not be empty", CommunityErrorCode.DISPLAY_NAME_INVALID
+            )
         if not label:
-            raise CommunityError("model_label must not be empty")
+            raise CommunityError(
+                "model_label must not be empty", CommunityErrorCode.MODEL_LABEL_INVALID
+            )
         if _GITHUB_USER_PATTERN.fullmatch(github_username) is None:
-            raise CommunityError("github_username has an invalid format")
+            raise CommunityError(
+                "github_username has an invalid format", CommunityErrorCode.SUBMISSION_OWNERSHIP
+            )
         local_to_reference = self._validate_reference_bindings(
             store, benchmark, reference_player_ids
         )
         if candidate_player_id in local_to_reference:
-            raise CommunityError("candidate AI Player cannot also be a reference AI Player")
+            raise CommunityError(
+                "candidate AI Player cannot also be a reference AI Player",
+                CommunityErrorCode.CANDIDATE_INVALID,
+            )
         candidate = store.players.get(candidate_player_id)
         if candidate is None:
-            raise CommunityError("candidate AI Player does not exist")
+            raise CommunityError(
+                "candidate AI Player does not exist", CommunityErrorCode.CANDIDATE_INVALID
+            )
 
         local_version_name = self._local_version_name(benchmark.id, reference_player_ids)
         local_version_id: str | None = None
@@ -1031,13 +1123,19 @@ class CommunityService:
         if len(reference_ids) != 2 or len(set(reference_ids)) != 2:
             raise CommunityError("Public Reference Pool requires exactly two reference players")
         if set(reference_player_ids) != set(reference_ids):
-            raise CommunityError("reference_player_ids must bind every public reference player")
+            raise CommunityError(
+                "reference_player_ids must bind every public reference player",
+                CommunityErrorCode.REFERENCE_BINDING,
+            )
         local_to_reference: dict[str, str] = {}
         for reference in parsed_players:
             local_id = reference_player_ids[reference.id]
             local_player = store.players.get(local_id)
             if local_player is None:
-                raise CommunityError(f"local AI Player for reference {reference.id} does not exist")
+                raise CommunityError(
+                    f"local AI Player for reference {reference.id} does not exist",
+                    CommunityErrorCode.REFERENCE_BINDING,
+                )
             self._check_local_reference_config(local_player, reference, reference.id)
             local_to_reference[local_id] = reference.id
 
@@ -1083,7 +1181,10 @@ class CommunityService:
                     }
                 )
         if not calibration_games:
-            raise CommunityError("no completed calibration Paired Matches found")
+            raise CommunityError(
+                "no completed calibration Paired Matches found",
+                CommunityErrorCode.NO_COMMUNITY_MATCHES,
+            )
         return build_benchmark_version(
             id=version_id,
             game_kind=kind,
@@ -1115,16 +1216,24 @@ class CommunityService:
         pr_author: str,
     ) -> list[ValidatedSubmission]:
         if _GITHUB_USER_PATTERN.fullmatch(pr_author) is None:
-            raise CommunityError("PR author has an invalid GitHub username")
+            raise CommunityError(
+                "PR author has an invalid GitHub username", CommunityErrorCode.SUBMISSION_OWNERSHIP
+            )
         for raw_path in changed_paths:
             relative_path = raw_path.replace("\\", "/").strip()
             if not relative_path:
                 continue
             owner, _ = parse_submission_path(relative_path)
             if owner.casefold() != pr_author.casefold():
-                raise CommunityError("PR author can only change their own submission directory")
+                raise CommunityError(
+                    "PR author can only change their own submission directory",
+                    CommunityErrorCode.SUBMISSION_OWNERSHIP,
+                )
             if not (repo_root / relative_path).is_file():
-                raise CommunityError("changed submission file is missing or deleted")
+                raise CommunityError(
+                    "changed submission file is missing or deleted",
+                    CommunityErrorCode.SUBMISSION_OWNERSHIP,
+                )
         return self.validate_repository(repo_root)
 
     def build_leaderboard(self, submissions: Iterable[ValidatedSubmission]) -> dict[str, Any]:
@@ -1132,7 +1241,10 @@ class CommunityService:
         catalog_ids = {version.id for version in self._catalog.versions}
         for submission in submissions:
             if submission.benchmark.id not in catalog_ids:
-                raise CommunityError("submission belongs to an unknown Public Rating Version")
+                raise CommunityError(
+                    "submission belongs to an unknown Public Rating Version",
+                    CommunityErrorCode.UNKNOWN_VERSION,
+                )
             grouped[submission.benchmark.id].append(submission)
 
         kinds: list[dict[str, Any]] = []
@@ -1219,7 +1331,10 @@ class CommunityService:
             raise CommunityError("submission game.candidate_side must be white or black")
         reference_id = _require_str(data, "reference_id", label="submission game", max_length=80)
         if reference_id not in benchmark.reference_ids:
-            raise CommunityError("submission game references unknown reference player")
+            raise CommunityError(
+                "submission game references unknown reference player",
+                CommunityErrorCode.REFERENCE_BINDING,
+            )
         outcome = _require_str(data, "outcome", label="submission game", max_length=40)
         reason = _require_str(data, "reason", label="submission game", max_length=60)
         plies = _require_non_negative_int(data.get("plies"), "submission game.plies")
@@ -1265,7 +1380,10 @@ class CommunityService:
         covered = {game.reference_id for game in games}
         missing = set(benchmark.reference_ids) - covered
         if missing:
-            raise CommunityError("submission must cover every reference player with a Paired Match")
+            raise CommunityError(
+                "submission must cover every reference player with a Paired Match",
+                CommunityErrorCode.MISSING_REFERENCE_COVERAGE,
+            )
 
 
 def render_leaderboard_html(leaderboard: Mapping[str, Any]) -> str:
