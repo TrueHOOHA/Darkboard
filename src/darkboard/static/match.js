@@ -27,6 +27,8 @@ if (detail) {
   const chessPieces = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙", k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
   const xiangqiPieces = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵", k: "将", a: "士", b: "象", n: "马", r: "车", c: "炮", p: "卒" };
   const goColumns = "abcdefghjklmnopqrst";
+  const goSize = 19;
+  const goStarPoints = [3, 9, 15];
   let matchStatus = detail.dataset.matchStatus || "running";
   let events = [];
   let moves = [];
@@ -47,14 +49,20 @@ if (detail) {
     rulerBottom.querySelector("strong").textContent = flipped ? initialRulerNames.top : initialRulerNames.bottom;
   };
 
-  const parseFenSquares = (fen) => {
+  const resetBoard = (className) => {
+    boardElement.classList.remove("xiangqi-board", "go-board");
+    if (className) boardElement.classList.add(className);
+    boardElement.replaceChildren();
+  };
+
+  const parseFenSquares = (fen, bottomRank) => {
     const squares = new Map();
     fen.split(" ")[0].split("/").forEach((row, rowIndex) => {
       let file = 0;
       for (const token of row) {
         if (/\d/.test(token)) file += Number(token);
         else {
-          squares.set(`${String.fromCharCode(97 + file)}${gameKind === "xiangqi" ? 9 - rowIndex : 8 - rowIndex}`, token);
+          squares.set(`${String.fromCharCode(97 + file)}${bottomRank - rowIndex}`, token);
           file += 1;
         }
       }
@@ -62,10 +70,24 @@ if (detail) {
     return squares;
   };
 
+  const createBoardSvg = (className, viewBox) => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", className);
+    svg.setAttribute("viewBox", viewBox);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    return svg;
+  };
+
+  const appendSvgLine = (svg, x1, y1, x2, y2) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    element.setAttribute("x1", x1); element.setAttribute("y1", y1);
+    element.setAttribute("x2", x2); element.setAttribute("y2", y2);
+    svg.append(element);
+  };
+
   const renderChessBoard = (fen) => {
-    const squares = parseFenSquares(fen);
-    boardElement.classList.remove("xiangqi-board", "go-board");
-    boardElement.replaceChildren();
+    const squares = parseFenSquares(fen, 8);
     const ranks = flipped ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1];
     const files = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
     ranks.forEach((rank, rowIndex) => files.forEach((file, fileIndex) => {
@@ -85,38 +107,26 @@ if (detail) {
   };
 
   const createXiangqiLines = () => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "xiangqi-lines");
-    svg.setAttribute("viewBox", "0 0 9 10");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("aria-hidden", "true");
-    const line = (x1, y1, x2, y2) => {
-      const element = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      element.setAttribute("x1", x1); element.setAttribute("y1", y1);
-      element.setAttribute("x2", x2); element.setAttribute("y2", y2);
-      svg.append(element);
-    };
-    for (let row = 0; row < 10; row += 1) line(0.5, row + 0.5, 8.5, row + 0.5);
+    const svg = createBoardSvg("xiangqi-lines", "0 0 9 10");
+    for (let row = 0; row < 10; row += 1) appendSvgLine(svg, 0.5, row + 0.5, 8.5, row + 0.5);
     for (let file = 0; file < 9; file += 1) {
       if (file === 0 || file === 8) {
-        line(file + 0.5, 0.5, file + 0.5, 9.5);
+        appendSvgLine(svg, file + 0.5, 0.5, file + 0.5, 9.5);
       } else {
-        line(file + 0.5, 0.5, file + 0.5, 4.5);
-        line(file + 0.5, 5.5, file + 0.5, 9.5);
+        appendSvgLine(svg, file + 0.5, 0.5, file + 0.5, 4.5);
+        appendSvgLine(svg, file + 0.5, 5.5, file + 0.5, 9.5);
       }
     }
-    line(3.5, 0.5, 5.5, 2.5);
-    line(5.5, 0.5, 3.5, 2.5);
-    line(3.5, 7.5, 5.5, 9.5);
-    line(5.5, 7.5, 3.5, 9.5);
+    appendSvgLine(svg, 3.5, 0.5, 5.5, 2.5);
+    appendSvgLine(svg, 5.5, 0.5, 3.5, 2.5);
+    appendSvgLine(svg, 3.5, 7.5, 5.5, 9.5);
+    appendSvgLine(svg, 5.5, 7.5, 3.5, 9.5);
     return svg;
   };
 
   const renderXiangqiBoard = (fen) => {
-    const squares = parseFenSquares(fen);
-    boardElement.classList.remove("go-board");
-    boardElement.classList.add("xiangqi-board");
-    boardElement.replaceChildren(createXiangqiLines());
+    const squares = parseFenSquares(fen, 9);
+    boardElement.append(createXiangqiLines());
     const river = document.createElement("span");
     river.className = "river-label";
     river.setAttribute("aria-hidden", "true");
@@ -146,29 +156,19 @@ if (detail) {
       for (let file = 0; file < row.length; file += 1) {
         const token = row[file];
         if (token === ".") continue;
-        squares.set(`${goColumns[file]}${19 - rowIndex}`, token);
+        squares.set(`${goColumns[file]}${goSize - rowIndex}`, token);
       }
     });
     return squares;
   };
 
-  const createGoLines = () => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "go-lines");
-    svg.setAttribute("viewBox", "0 0 19 19");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("aria-hidden", "true");
-    const line = (x1, y1, x2, y2) => {
-      const element = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      element.setAttribute("x1", x1); element.setAttribute("y1", y1);
-      element.setAttribute("x2", x2); element.setAttribute("y2", y2);
-      svg.append(element);
-    };
-    for (let index = 0; index < 19; index += 1) {
-      line(0.5, index + 0.5, 18.5, index + 0.5);
-      line(index + 0.5, 0.5, index + 0.5, 18.5);
+  const createGoMarkings = () => {
+    const svg = createBoardSvg("go-lines", `0 0 ${goSize} ${goSize}`);
+    for (let index = 0; index < goSize; index += 1) {
+      appendSvgLine(svg, 0.5, index + 0.5, goSize - 0.5, index + 0.5);
+      appendSvgLine(svg, index + 0.5, 0.5, index + 0.5, goSize - 0.5);
     }
-    [3, 9, 15].forEach((row) => [3, 9, 15].forEach((column) => {
+    goStarPoints.forEach((row) => goStarPoints.forEach((column) => {
       const star = document.createElementNS("http://www.w3.org/2000/svg", "circle");
       star.setAttribute("class", "go-star");
       star.setAttribute("cx", column + 0.5);
@@ -179,43 +179,42 @@ if (detail) {
     return svg;
   };
 
-  const renderGoBoard = (fen) => {
-    const squares = parseGoSquares(fen);
-    boardElement.classList.remove("xiangqi-board");
-    boardElement.classList.add("go-board");
-    boardElement.replaceChildren(createGoLines());
-    const columnOrder = flipped ? [...goColumns].reverse() : [...goColumns];
-    const rowOrder = flipped
-      ? Array.from({ length: 19 }, (_, index) => index + 1)
-      : Array.from({ length: 19 }, (_, index) => 19 - index);
-    columnOrder.forEach((label, index) => {
-      ["top", "bottom"].forEach((axis) => {
+  const appendGoCoordinateLabels = (labels, className, axes, buildPosition) => {
+    labels.forEach((label, index) => {
+      axes.forEach((axis) => {
         const span = document.createElement("span");
-        span.className = "go-column-label";
-        span.dataset.axis = axis;
-        span.setAttribute("aria-hidden", "true");
-        span.textContent = label;
-        span.style.gridColumn = String(index + 2);
-        span.style.gridRow = axis === "top" ? "1" : "21";
-        boardElement.append(span);
-      });
-    });
-    rowOrder.forEach((label, index) => {
-      ["left", "right"].forEach((axis) => {
-        const span = document.createElement("span");
-        span.className = "go-row-label";
+        span.className = className;
         span.dataset.axis = axis;
         span.setAttribute("aria-hidden", "true");
         span.textContent = String(label);
-        span.style.gridColumn = axis === "left" ? "1" : "21";
-        span.style.gridRow = String(index + 2);
+        const { row, column } = buildPosition(axis, index);
+        span.style.gridRow = String(row);
+        span.style.gridColumn = String(column);
         boardElement.append(span);
       });
     });
-    for (let visualRow = 0; visualRow < 19; visualRow += 1) {
-      const rank = flipped ? visualRow + 1 : 19 - visualRow;
-      for (let visualColumn = 0; visualColumn < 19; visualColumn += 1) {
-        const fileIndex = flipped ? 18 - visualColumn : visualColumn;
+  };
+
+  const renderGoBoard = (fen) => {
+    const squares = parseGoSquares(fen);
+    boardElement.append(createGoMarkings());
+    const lastGridLine = goSize + 2;
+    const columnOrder = flipped ? [...goColumns].reverse() : [...goColumns];
+    const rowOrder = flipped
+      ? Array.from({ length: goSize }, (_, index) => index + 1)
+      : Array.from({ length: goSize }, (_, index) => goSize - index);
+    appendGoCoordinateLabels(
+      columnOrder, "go-column-label", ["top", "bottom"],
+      (axis, index) => ({ row: axis === "top" ? 1 : lastGridLine, column: index + 2 }),
+    );
+    appendGoCoordinateLabels(
+      rowOrder, "go-row-label", ["left", "right"],
+      (axis, index) => ({ row: index + 2, column: axis === "left" ? 1 : lastGridLine }),
+    );
+    for (let visualRow = 0; visualRow < goSize; visualRow += 1) {
+      const rank = flipped ? visualRow + 1 : goSize - visualRow;
+      for (let visualColumn = 0; visualColumn < goSize; visualColumn += 1) {
+        const fileIndex = flipped ? goSize - 1 - visualColumn : visualColumn;
         const name = `${goColumns[fileIndex]}${rank}`;
         const token = squares.get(name);
         const point = document.createElement("div");
@@ -237,11 +236,31 @@ if (detail) {
     }
   };
 
+  const renderers = {
+    chess: {
+      boardClass: null,
+      usesRulers: false,
+      firstTurnToken: "w",
+      draw: renderChessBoard,
+    },
+    xiangqi: {
+      boardClass: "xiangqi-board",
+      usesRulers: true,
+      firstTurnToken: "w",
+      draw: renderXiangqiBoard,
+    },
+    go: {
+      boardClass: "go-board",
+      usesRulers: true,
+      firstTurnToken: "b",
+      draw: renderGoBoard,
+    },
+  };
+  const renderer = renderers[gameKind] || renderers.chess;
+
   const renderBoard = () => {
-    const fen = currentFen();
-    if (gameKind === "go") renderGoBoard(fen);
-    else if (gameKind === "xiangqi") renderXiangqiBoard(fen);
-    else renderChessBoard(fen);
+    resetBoard(renderer.boardClass);
+    renderer.draw(currentFen());
   };
 
   const renderMoves = () => {
@@ -289,7 +308,7 @@ if (detail) {
       return;
     }
     const turnToken = currentFen().split(" ")[1];
-    const firstToMove = gameKind === "go" ? turnToken === "b" : turnToken === "w";
+    const firstToMove = turnToken === renderer.firstTurnToken;
     const side = firstToMove ? "white" : "black";
     turnIndicator.textContent = firstToMove ? `${firstSideLabel}行动` : `${secondSideLabel}行动`;
     turnIndicator.dataset.turn = side;
@@ -301,7 +320,7 @@ if (detail) {
     positionLabel.textContent = `${current + 1} / ${moves.length}`;
     document.querySelector("#previous-move").disabled = current < 0;
     document.querySelector("#next-move").disabled = current >= moves.length - 1;
-    if (gameKind === "xiangqi" || gameKind === "go") updateRulers();
+    if (renderer.usesRulers) updateRulers();
     renderBoard();
     renderTurn();
     renderMoves();
@@ -362,7 +381,7 @@ if (detail) {
   document.querySelector("#flip-board").addEventListener("click", () => {
     flipped = !flipped;
     renderBoard();
-    if (gameKind === "xiangqi" || gameKind === "go") updateRulers();
+    if (renderer.usesRulers) updateRulers();
   });
   document.querySelectorAll("[data-dialogue]").forEach((button) => button.addEventListener("click", () => { dialogue = button.dataset.dialogue; renderDialogue(); }));
   document.querySelector("#replay-speed").addEventListener("change", () => { if (playing) tick(); });
