@@ -20,7 +20,7 @@ from darkboard.community import (
     CommunityService,
 )
 from darkboard.domain import GameKind
-from darkboard.game_rules import game_spec
+from darkboard.game_rules import GAME_SPECS, game_spec
 from darkboard.openai_player import DEFAULT_MAX_TOKENS
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import (
@@ -36,7 +36,7 @@ PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
 TEMPLATES.env.globals["game_spec"] = game_spec
 TEMPLATES.env.globals["default_max_tokens"] = DEFAULT_MAX_TOKENS
-MATRIX_GAME_KINDS = (GameKind.CHESS, GameKind.XIANGQI)
+MATRIX_GAME_KINDS = tuple(GAME_SPECS)
 
 
 class PlayerRequest(BaseModel):
@@ -208,26 +208,10 @@ def create_app(
                     ),
                     "calibrating": version is not None and version.status == "calibrating",
                     "ready": version is not None and version.status == "ready",
-                    "placeholder": False,
                     "param": f"{kind.value}_version",
                     "compact_kind": kind.value,
                 }
             )
-        columns.append(
-            {
-                "kind": None,
-                "label": "围棋",
-                "version": None,
-                "versions": [],
-                "entries": {},
-                "effective_games": 0,
-                "calibrating": False,
-                "ready": False,
-                "placeholder": True,
-                "param": None,
-                "compact_kind": "go",
-            }
-        )
 
         evaluation_versions: list[dict[str, Any]] = []
         for version in versions:
@@ -271,9 +255,7 @@ def create_app(
             cells = [
                 {
                     "column": column,
-                    "entry": column["entries"].get(player.id)
-                    if not column["placeholder"]
-                    else None,
+                    "entry": column["entries"].get(player.id),
                 }
                 for column in columns
             ]

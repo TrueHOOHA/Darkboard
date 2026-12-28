@@ -121,6 +121,15 @@ h1 { margin: 0; font-family: Georgia, "Noto Serif SC", serif; font-size: clamp(3
 .xiangqi-board .board-square.white-piece, .xiangqi-board .board-square.black-piece { padding: 10%; border: 1px solid var(--dh-piece-edge); border-radius: 50%; background: radial-gradient(circle at 35% 30%, var(--dh-piece-paper), var(--dh-piece-paper-shade)); background-clip: content-box; text-shadow: none; }
 .xiangqi-board .board-square.white-piece { color: var(--dh-piece-red); }
 .xiangqi-board .board-square.black-piece { color: var(--dh-piece-black); }
+.chessboard.go-board { position: relative; display: grid; grid-template-columns: 1.25fr repeat(19, 1fr) 1.25fr; grid-template-rows: 1.25fr repeat(19, 1fr) 1.25fr; overflow: hidden; width: min(100%, 620px); margin: 0 auto; border: 2px solid var(--dh-board-border); border-radius: 6px; background: var(--dh-board-wood); aspect-ratio: 1; }
+.go-lines { grid-area: 2 / 2 / 21 / 21; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
+.go-lines line { stroke: var(--dh-board-line); stroke-width: 0.045; }
+.go-lines .go-star { fill: var(--dh-board-line); }
+.go-board .board-square { position: relative; z-index: 1; display: grid; place-items: center; width: 100%; height: 100%; min-width: 0; font-size: 0; }
+.go-board .board-square::after { content: ""; width: 82%; aspect-ratio: 1; border-radius: 50%; opacity: 0; }
+.go-board .board-square[data-stone="black"]::after { opacity: 1; background: radial-gradient(circle at 35% 30%, #5a5752, #111 70%); box-shadow: 0 1px 3px rgb(0 0 0 / 0.55); }
+.go-board .board-square[data-stone="white"]::after { opacity: 1; background: radial-gradient(circle at 35% 30%, #ffffff, #d9d2c2 72%); box-shadow: 0 1px 3px rgb(0 0 0 / 0.4); }
+.go-column-label, .go-row-label { z-index: 2; display: grid; place-items: center; color: var(--dh-board-line); font-family: ui-monospace, monospace; font-size: clamp(7px, 0.9vw, 10px); line-height: 1; pointer-events: none; }
 .side-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--dh-accent); }
 .rating-name { color: var(--dh-fg); }
 .rating-value { color: var(--dh-accent); font-family: ui-monospace, monospace; font-size: 18px; font-weight: 600; }

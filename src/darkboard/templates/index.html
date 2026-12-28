@@ -16,18 +16,18 @@
   {% for column in columns %}
   <div data-summary-kind="{{ column.compact_kind }}">
     <span>{{ column.label }}</span>
-    <strong>{% if column.placeholder %}暂无评分{% elif column.version %}{{ column.version.name }}{% else %}尚未校准{% endif %}</strong>
-    <small class="summary-status">{% if column.placeholder %}暂无评分{% elif column.calibrating %}校准中{% elif column.ready %}参考分已冻结{% else %}等待校准{% endif %}</small>
-    {% if not column.placeholder %}<small class="summary-games">有效对局 <b data-summary-effective>{{ column.effective_games }}</b></small>{% endif %}
+    <strong>{% if column.version %}{{ column.version.name }}{% else %}尚未校准{% endif %}</strong>
+    <small class="summary-status">{% if column.calibrating %}校准中{% elif column.ready %}参考分已冻结{% else %}等待校准{% endif %}</small>
+    <small class="summary-games">有效对局 <b data-summary-effective>{{ column.effective_games }}</b></small>
   </div>
   {% endfor %}
 </section>
-<p class="rating-scope-note">每个评分版本只属于一个棋种；不同棋种的 Elo 不比较、不平均。围棋尚未接入，仅显示“暂无评分”。</p>
+<p class="rating-scope-note">每个评分版本只属于一个棋种；不同棋种的 Elo 不比较、不平均。</p>
 {% if players %}
 <div class="matrix-toolbar">
   <label>排序依据<select id="rating-sort" aria-label="排序依据">
     <option value="name" {% if sort == 'name' %}selected{% endif %}>AI 名称</option>
-    {% for column in columns %}{% if not column.placeholder %}<option value="{{ column.compact_kind }}" {% if sort == column.compact_kind %}selected{% endif %}>{{ column.label }} Elo</option>{% endif %}{% endfor %}
+    {% for column in columns %}<option value="{{ column.compact_kind }}" {% if sort == column.compact_kind %}selected{% endif %}>{{ column.label }} Elo</option>{% endfor %}
   </select></label>
   <span id="version-status" class="dh-status" data-state="{{ 'wait' if rating_pending else 'live' }}">{{ '正在积累评分证据' if rating_pending else '本地数据已加载' }}</span>
 </div>
@@ -48,7 +48,7 @@
           </select>
           {% endif %}
           <span class="matrix-column-status">{{ '校准中' if column.calibrating else ('参考分已冻结' if column.ready else '暂无评分') }}</span>
-          {% if not column.placeholder %}<small class="matrix-games">有效对局 <b data-column-effective>{{ column.effective_games }}</b></small>{% endif %}
+          <small class="matrix-games">有效对局 <b data-column-effective>{{ column.effective_games }}</b></small>
         </th>
         {% endfor %}
       </tr>
@@ -60,9 +60,7 @@
         {% for cell in row.cells %}
         {% set column = cell.column %}
         <td data-cell-kind="{{ column.compact_kind }}">
-          {% if column.placeholder %}
-          <span class="cell-unrated">暂无评分</span>
-          {% elif column.calibrating %}
+          {% if column.calibrating %}
           <span class="pending-label">校准中</span>
           {% elif cell.entry %}
           <span class="badge">{{ '参考' if cell.entry.kind == 'reference' else '候选' }}</span>

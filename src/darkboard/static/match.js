@@ -20,6 +20,7 @@ if (detail) {
   };
   const chessPieces = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙", k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
   const xiangqiPieces = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵", k: "将", a: "士", b: "象", n: "马", r: "车", c: "炮", p: "卒" };
+  const goColumns = "abcdefghjklmnopqrst";
   let matchStatus = detail.dataset.matchStatus || "running";
   let events = [];
   let moves = [];
@@ -57,7 +58,7 @@ if (detail) {
 
   const renderChessBoard = (fen) => {
     const squares = parseFenSquares(fen);
-    boardElement.classList.remove("xiangqi-board");
+    boardElement.classList.remove("xiangqi-board", "go-board");
     boardElement.replaceChildren();
     const ranks = flipped ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1];
     const files = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
@@ -107,6 +108,7 @@ if (detail) {
 
   const renderXiangqiBoard = (fen) => {
     const squares = parseFenSquares(fen);
+    boardElement.classList.remove("go-board");
     boardElement.classList.add("xiangqi-board");
     boardElement.replaceChildren(createXiangqiLines());
     const river = document.createElement("span");
@@ -132,9 +134,107 @@ if (detail) {
     }));
   };
 
+  const parseGoSquares = (fen) => {
+    const squares = new Map();
+    fen.split(" ")[0].split("/").forEach((row, rowIndex) => {
+      for (let file = 0; file < row.length; file += 1) {
+        const token = row[file];
+        if (token === ".") continue;
+        squares.set(`${goColumns[file]}${19 - rowIndex}`, token);
+      }
+    });
+    return squares;
+  };
+
+  const createGoLines = () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "go-lines");
+    svg.setAttribute("viewBox", "0 0 19 19");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    const line = (x1, y1, x2, y2) => {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      element.setAttribute("x1", x1); element.setAttribute("y1", y1);
+      element.setAttribute("x2", x2); element.setAttribute("y2", y2);
+      svg.append(element);
+    };
+    for (let index = 0; index < 19; index += 1) {
+      line(0.5, index + 0.5, 18.5, index + 0.5);
+      line(index + 0.5, 0.5, index + 0.5, 18.5);
+    }
+    [3, 9, 15].forEach((row) => [3, 9, 15].forEach((column) => {
+      const star = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      star.setAttribute("class", "go-star");
+      star.setAttribute("cx", column + 0.5);
+      star.setAttribute("cy", row + 0.5);
+      star.setAttribute("r", "0.18");
+      svg.append(star);
+    }));
+    return svg;
+  };
+
+  const renderGoBoard = (fen) => {
+    const squares = parseGoSquares(fen);
+    boardElement.classList.remove("xiangqi-board");
+    boardElement.classList.add("go-board");
+    boardElement.replaceChildren(createGoLines());
+    const columnOrder = flipped ? [...goColumns].reverse() : [...goColumns];
+    const rowOrder = flipped
+      ? Array.from({ length: 19 }, (_, index) => index + 1)
+      : Array.from({ length: 19 }, (_, index) => 19 - index);
+    columnOrder.forEach((label, index) => {
+      ["top", "bottom"].forEach((axis) => {
+        const span = document.createElement("span");
+        span.className = "go-column-label";
+        span.dataset.axis = axis;
+        span.setAttribute("aria-hidden", "true");
+        span.textContent = label;
+        span.style.gridColumn = String(index + 2);
+        span.style.gridRow = axis === "top" ? "1" : "21";
+        boardElement.append(span);
+      });
+    });
+    rowOrder.forEach((label, index) => {
+      ["left", "right"].forEach((axis) => {
+        const span = document.createElement("span");
+        span.className = "go-row-label";
+        span.dataset.axis = axis;
+        span.setAttribute("aria-hidden", "true");
+        span.textContent = String(label);
+        span.style.gridColumn = axis === "left" ? "1" : "21";
+        span.style.gridRow = String(index + 2);
+        boardElement.append(span);
+      });
+    });
+    for (let visualRow = 0; visualRow < 19; visualRow += 1) {
+      const rank = flipped ? visualRow + 1 : 19 - visualRow;
+      for (let visualColumn = 0; visualColumn < 19; visualColumn += 1) {
+        const fileIndex = flipped ? 18 - visualColumn : visualColumn;
+        const name = `${goColumns[fileIndex]}${rank}`;
+        const token = squares.get(name);
+        const point = document.createElement("div");
+        point.className = "board-square go-point";
+        point.dataset.square = name;
+        point.setAttribute("role", "gridcell");
+        point.style.gridRow = String(visualRow + 2);
+        point.style.gridColumn = String(visualColumn + 2);
+        if (token) {
+          const color = token === "B" ? "black" : "white";
+          point.dataset.stone = color;
+          point.classList.add(color === "black" ? "go-black" : "go-white");
+          point.setAttribute("aria-label", `${name} ${color === "black" ? "黑子" : "白子"}`);
+        } else {
+          point.setAttribute("aria-label", name);
+        }
+        boardElement.append(point);
+      }
+    }
+  };
+
   const renderBoard = () => {
     const fen = currentFen();
-    if (gameKind === "xiangqi") renderXiangqiBoard(fen);
+    if (gameKind === "go") renderGoBoard(fen);
+    else if (gameKind === "xiangqi") renderXiangqiBoard(fen);
     else renderChessBoard(fen);
   };
 
@@ -182,8 +282,10 @@ if (detail) {
       turnIndicator.dataset.turn = "ended";
       return;
     }
-    const side = currentFen().split(" ")[1] === "b" ? "black" : "white";
-    turnIndicator.textContent = side === "black" ? `${secondSideLabel}行动` : `${firstSideLabel}行动`;
+    const turnToken = currentFen().split(" ")[1];
+    const firstToMove = gameKind === "go" ? turnToken === "b" : turnToken === "w";
+    const side = firstToMove ? "white" : "black";
+    turnIndicator.textContent = firstToMove ? `${firstSideLabel}行动` : `${secondSideLabel}行动`;
     turnIndicator.dataset.turn = side;
   };
 
@@ -193,7 +295,7 @@ if (detail) {
     positionLabel.textContent = `${current + 1} / ${moves.length}`;
     document.querySelector("#previous-move").disabled = current < 0;
     document.querySelector("#next-move").disabled = current >= moves.length - 1;
-    if (gameKind === "xiangqi") updateRulers();
+    if (gameKind === "xiangqi" || gameKind === "go") updateRulers();
     renderBoard();
     renderTurn();
     renderMoves();
@@ -250,7 +352,7 @@ if (detail) {
   document.querySelector("#flip-board").addEventListener("click", () => {
     flipped = !flipped;
     renderBoard();
-    if (gameKind === "xiangqi") updateRulers();
+    if (gameKind === "xiangqi" || gameKind === "go") updateRulers();
   });
   document.querySelectorAll("[data-dialogue]").forEach((button) => button.addEventListener("click", () => { dialogue = button.dataset.dialogue; renderDialogue(); }));
   document.querySelector("#replay-speed").addEventListener("change", () => { if (playing) tick(); });

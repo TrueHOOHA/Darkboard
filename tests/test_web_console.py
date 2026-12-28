@@ -80,7 +80,10 @@ def start_paired_match(
     page.goto(f"{live_server}/matches")
     page.get_by_role("button", name="新建对局").click()
     dialog = page.get_by_role("dialog", name="启动 Paired Match")
-    if game_kind != "chess":
+    if game_kind == "go":
+        dialog.get_by_label("棋种").select_option(game_kind)
+        first_label, second_label = "黑方 AI", "白方 AI"
+    elif game_kind != "chess":
         dialog.get_by_label("棋种").select_option(game_kind)
         first_label, second_label = "红方 AI", "黑方 AI"
     else:
@@ -936,6 +939,148 @@ def test_xiangqi_match_board_replay_dialogues_and_transcript(page: Page, live_se
     assert lines[-1]["status"] == "completed"
     assert lines[-1]["outcome"] == "white_win"
     assert lines[-1]["reason"] == "resignation"
+
+
+@pytest.mark.browser
+def test_go_match_board_replay_dialogues_and_transcript(page: Page, live_server: str) -> None:
+    configure_mock(page, live_server, "Go Black", "d4\npass")
+    configure_mock(page, live_server, "Go White", "q16\npass")
+    start_paired_match(page, live_server, "Go Black", "Go White", game_kind="go")
+
+    expect(page.locator("tbody tr")).to_have_count(2, timeout=10000)
+    expect(page.get_by_text("已完成", exact=True)).to_have_count(2, timeout=10000)
+    expect(page.locator("tbody tr").filter(has_text="围棋")).to_have_count(2)
+    expect(page.get_by_text("白方胜", exact=True)).to_have_count(2)
+    match_id = page.locator("tbody tr").evaluate_all(
+        "rows => rows.find(row => "
+        "row.querySelector('a.match-player').textContent.trim() === 'Go Black'"
+        ").dataset.matchId"
+    )
+    assert match_id
+
+    page.goto(f"{live_server}/matches/{match_id}")
+    expect(page.get_by_role("heading", name="盲棋对局")).to_be_visible()
+    expect(page.locator("#match-detail")).to_have_attribute("data-game-kind", "go")
+    expect(page.locator(".board-square")).to_have_count(361)
+    expect(page.locator(".go-star")).to_have_count(9)
+    expect(page.locator(".go-column-label")).to_have_count(38)
+    expect(page.locator(".go-row-label")).to_have_count(38)
+    top_columns = page.locator('.go-column-label[data-axis="top"]')
+    expect(top_columns).to_have_count(19)
+    assert "".join(top_columns.all_inner_texts()) == "abcdefghjklmnopqrst"
+    left_rows = page.locator('.go-row-label[data-axis="left"]')
+    expect(left_rows).to_have_count(19)
+    assert left_rows.first.inner_text().strip() == "19"
+    assert left_rows.last.inner_text().strip() == "1"
+    expect(page.locator('[data-ruler="bottom"]')).to_contain_text("黑方")
+    expect(page.locator('[data-ruler="top"]')).to_contain_text("白方")
+    expect(page.locator("#turn-indicator")).to_have_text("对局已结束")
+    expect(page.locator('[data-dialogue="white"]')).to_have_text("黑方实际文字")
+    expect(page.locator('[data-dialogue="black"]')).to_have_text("白方实际文字")
+    expect(page.locator(".go-point[data-stone]")).to_have_count(2)
+    move_values = page.locator("[data-move]").evaluate_all(
+        "elements => elements.map(element => element.dataset.move)"
+    )
+    assert len(move_values) == 4
+    assert set(move_values) == {"d4", "q16", "pass"}
+    assert move_values.count("pass") == 2
+
+    page.get_by_role("button", name="黑方实际文字").click()
+    expect(page.locator("#dialogue-view")).to_contain_text("You are Black. Black moves first.")
+    page.get_by_role("button", name="白方实际文字").click()
+    expect(page.locator("#dialogue-view")).to_contain_text("You are White. Opponent move:")
+    expect(page.locator("#dialogue-view")).not_to_contain_text("...................")
+
+    page.get_by_role("button", name="翻转棋盘").click()
+    expect(page.locator('[data-ruler="top"]')).to_contain_text("黑方")
+    expect(page.locator('[data-ruler="bottom"]')).to_contain_text("白方")
+    flipped_columns = page.locator('.go-column-label[data-axis="top"]')
+    assert "".join(flipped_columns.all_inner_texts()) == "tsrqponmlkjhgfedcba"
+    assert page.locator('.go-row-label[data-axis="left"]').first.inner_text().strip() == "1"
+    assert page.locator('.go-row-label[data-axis="left"]').last.inner_text().strip() == "19"
+
+    page.locator("#replay-position").evaluate(
+        "element => { element.value = '0'; "
+        "element.dispatchEvent(new Event('input', { bubbles: true })); }"
+    )
+    expect(page.locator(".go-point[data-stone]")).to_have_count(0)
+    page.locator("#replay-position").evaluate(
+        "element => { element.value = '1'; "
+        "element.dispatchEvent(new Event('input', { bubbles: true })); }"
+    )
+    expect(page.locator(".go-point[data-stone]")).to_have_count(1)
+    page.locator("#replay-position").evaluate(
+        "element => { element.value = '4'; "
+        "element.dispatchEvent(new Event('input', { bubbles: true })); }"
+    )
+    expect(page.locator(".go-point[data-stone]")).to_have_count(2)
+    expect(page.get_by_role("combobox", name="回放速度")).to_be_visible()
+    page.get_by_role("button", name="播放").click()
+    expect(page.locator("#play-replay")).to_have_text("暂停")
+    expect(page.locator("#play-replay")).to_have_text("播放", timeout=5000)
+
+    lines = download_transcript_lines(page)
+    metadata = lines[0]
+    assert metadata["kind"] == "metadata"
+    assert metadata["game_kind"] == "go"
+    assert metadata["protocol_version"] == "darkboard-blind-go-v1"
+    assert metadata["purpose"] == "free"
+    assert metadata["white"]["name"] == "Go Black"
+    assert metadata["black"]["name"] == "Go White"
+    assert "api_key" not in json.dumps(metadata).lower()
+    moves = [line for line in lines if line.get("kind") == "move"]
+    assert len(moves) == 4
+    assert sorted(move["move_uci"] for move in moves) == ["d4", "pass", "pass", "q16"]
+    assert all(move["san"] is None for move in moves)
+    assert all(len(move["fen"].split()) == 4 for move in moves)
+    assert all(len(move["fen"].split()[0].split("/")) == 19 for move in moves)
+    assert lines[-1]["kind"] == "result"
+    assert lines[-1]["status"] == "completed"
+    assert lines[-1]["outcome"] == "black_win"
+    assert lines[-1]["reason"] == "scoring"
+
+
+@pytest.mark.browser
+def test_go_calibration_evaluation_matrix_and_sort(page: Page, live_server: str) -> None:
+    configure_mock(page, live_server, "Go Ref A", "resign")
+    configure_mock(page, live_server, "Go Ref B", "d4")
+    configure_mock(page, live_server, "Go Candidate", "resign")
+    page.goto(live_server)
+    expect(page.locator(".rating-scope-note")).not_to_contain_text("围棋尚未接入")
+    expect(page.locator('th[data-kind="go"]')).to_contain_text("围棋")
+
+    start_calibration(page, live_server, "v1", ["Go Ref A", "Go Ref B"], game_kind="go")
+
+    expect(page.locator('td[data-cell-kind="go"] [data-rating]')).to_have_count(2, timeout=15000)
+    expect(page.locator('[data-summary-kind="go"]')).to_contain_text("v1")
+    go_selector = page.locator('.version-selector[data-param="go_version"]')
+    expect(go_selector).to_have_count(1)
+    go_version_id = go_selector.input_value()
+    assert f"go_version={go_version_id}" in page.url
+    expect(page.locator("#rating-sort option[value='go']")).to_have_count(1)
+    expect(page.locator(".metric-strip > div")).to_have_count(3)
+
+    row_b = page.locator("#rating-table tbody tr").filter(has_text="Go Ref B")
+    expect(row_b.locator('td[data-cell-kind="go"]')).to_contain_text("参考")
+    expect(row_b.locator('td[data-cell-kind="go"] [data-rating]')).to_be_visible()
+    expect(page.locator('td[data-cell-kind="go"] [data-rating]')).to_have_count(2)
+
+    page.get_by_role("button", name="评测候选 AI").click()
+    dialog = page.get_by_role("dialog", name="评测候选 AI")
+    expect(dialog.get_by_label("评分版本")).to_contain_text("围棋 · v1")
+    dialog.get_by_label("候选 AI").select_option(label="Go Candidate")
+    with page.expect_navigation(wait_until="load"):
+        dialog.get_by_role("button", name="开始评测").click()
+    expect(dialog).not_to_be_visible()
+    candidate_row = page.locator("#rating-table tbody tr").filter(has_text="Go Candidate")
+    candidate_cell = candidate_row.locator('td[data-cell-kind="go"]')
+    expect(candidate_cell).to_contain_text("候选", timeout=15000)
+    expect(candidate_cell.locator("[data-rating]")).to_be_visible(timeout=15000)
+
+    with page.expect_navigation(wait_until="load"):
+        page.locator("#rating-sort").select_option("go")
+    expect(page).to_have_url(re.compile(r".*sort=go.*"))
+    expect(page.locator("#rating-table tbody tr").first).to_contain_text("Go Ref B")
 
 
 @pytest.mark.browser
