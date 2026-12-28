@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from darkboard.domain import DuplicateIdentity, GameKind, MatchPurpose
+from darkboard.evidence import choose_representative
 from darkboard.match import (
     MatchEvent,
     MatchResult,
@@ -237,7 +238,7 @@ class MatchStore:
         identity = DuplicateIdentity.of(match, fingerprint)
         rows = connection.execute(
             """
-            SELECT id FROM matches
+            SELECT id, created_at FROM matches
             WHERE status = 'completed'
               AND rating_version_id IS ?
               AND purpose = ?
@@ -245,13 +246,12 @@ class MatchStore:
               AND white_id = ?
               AND black_id = ?
               AND fingerprint = ?
-            ORDER BY created_at, id
             """,
             identity.sql_parameters(),
         ).fetchall()
         if not rows:
             return None
-        representative_id = rows[0]["id"]
+        representative_id, _ = choose_representative((row["id"], row["created_at"]) for row in rows)
         for row in rows:
             duplicate_of = None if row["id"] == representative_id else representative_id
             connection.execute(

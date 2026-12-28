@@ -12,7 +12,6 @@ from darkboard.community.catalog import PublicRatingVersion
 from darkboard.community.errors import CommunityError, CommunityErrorCode
 from darkboard.community.validation import (
     _ID_PATTERN,
-    _OUTCOME_SCORES,
     _check_keys,
     _parse_game_kind,
     _parse_moves,
@@ -23,6 +22,7 @@ from darkboard.community.validation import (
     verify_replayed_game,
 )
 from darkboard.domain import MatchPurpose
+from darkboard.evidence import outcome_score
 from darkboard.rating import RatingEstimate, RatingGame, estimate_candidate_rating
 
 SUBMISSION_SCHEMA_VERSION = 1
@@ -359,7 +359,7 @@ def _submission_rating_games(
                 pair_id=game.pair_id,
                 white_id=white_id,
                 black_id=black_id,
-                outcome=_OUTCOME_SCORES[game.outcome],
+                outcome=outcome_score(game.outcome),
                 transcript_fingerprint=game.fingerprint,
                 invalid=False,
                 rating_version_id=benchmark.id,

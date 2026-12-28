@@ -12,13 +12,6 @@ from darkboard.community.errors import CommunityError, CommunityErrorCode
 from darkboard.domain import GameKind, Outcome, TerminationReason
 from darkboard.game_rules import game_spec
 
-_OUTCOME_SCORES: dict[str, float] = {
-    Outcome.WHITE_WIN.value: 1.0,
-    Outcome.BLACK_WIN.value: 0.0,
-    Outcome.DRAW.value: 0.5,
-}
-
-
 _ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
 _REFERENCE_KEYS = frozenset(
     {"id", "display_name", "model", "quantization", "temperature", "max_tokens"}

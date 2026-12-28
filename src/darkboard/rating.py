@@ -52,6 +52,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from darkboard.domain import DuplicateIdentity, GameKind, MatchPurpose
+from darkboard.evidence import split_duplicates
 
 __all__ = [
     "RatingEstimate",
@@ -114,14 +115,6 @@ def _game_sort_key(game: RatingGame) -> tuple[str, str, str, str, str, float]:
     )
 
 
-def _duplicate_identity(game: RatingGame) -> DuplicateIdentity:
-    return DuplicateIdentity.of(game, game.transcript_fingerprint)
-
-
-def _representative_key(game: RatingGame) -> tuple[str, str]:
-    return (game.created_at, game.game_id)
-
-
 def _require_single_game_kind(games: Iterable[RatingGame]) -> None:
     kinds = {GameKind.parse(game.game_kind) for game in games}
     if len(kinds) > 1:
@@ -129,17 +122,12 @@ def _require_single_game_kind(games: Iterable[RatingGame]) -> None:
 
 
 def _dedupe(games: Iterable[RatingGame]) -> tuple[list[RatingGame], list[RatingGame]]:
-    grouped: dict[DuplicateIdentity, list[RatingGame]] = defaultdict(list)
-    for game in games:
-        grouped[_duplicate_identity(game)].append(game)
-
-    kept: list[RatingGame] = []
-    duplicates: list[RatingGame] = []
-    for records in grouped.values():
-        ordered = sorted(records, key=_representative_key)
-        kept.append(ordered[0])
-        duplicates.extend(ordered[1:])
-    return kept, duplicates
+    return split_duplicates(
+        games,
+        identity=lambda game: DuplicateIdentity.of(game, game.transcript_fingerprint),
+        record_id=lambda game: game.game_id,
+        created_at=lambda game: game.created_at,
+    )
 
 
 def _sigmoid(z: float) -> float:
@@ -541,16 +529,13 @@ def estimate_candidate_rating(
             continue
         considered.append((game, opponent, outcome))
 
-    grouped: dict[DuplicateIdentity, list[tuple[RatingGame, str, float]]] = defaultdict(list)
-    for item in considered:
-        grouped[_duplicate_identity(item[0])].append(item)
-
-    kept_items: list[tuple[RatingGame, str, float]] = []
-    duplicate_games = 0
-    for records in grouped.values():
-        ordered = sorted(records, key=lambda item: _representative_key(item[0]))
-        kept_items.append(ordered[0])
-        duplicate_games += len(ordered) - 1
+    kept_items, duplicate_items = split_duplicates(
+        considered,
+        identity=lambda item: DuplicateIdentity.of(item[0], item[0].transcript_fingerprint),
+        record_id=lambda item: item[0].game_id,
+        created_at=lambda item: item[0].created_at,
+    )
+    duplicate_games = len(duplicate_items)
 
     kept_items.sort(key=lambda item: _game_sort_key(item[0]))
     effective_games = len(kept_items)

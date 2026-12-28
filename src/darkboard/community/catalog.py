@@ -12,7 +12,6 @@ from darkboard.community.errors import CommunityError, CommunityErrorCode
 from darkboard.community.validation import (
     _CALIBRATION_KEYS,
     _ID_PATTERN,
-    _OUTCOME_SCORES,
     _REFERENCE_KEYS,
     _check_keys,
     _parse_game_kind,
@@ -25,6 +24,7 @@ from darkboard.community.validation import (
     verify_replayed_game,
 )
 from darkboard.domain import GameKind, MatchPurpose
+from darkboard.evidence import outcome_score
 from darkboard.game_rules import game_spec
 from darkboard.rating import RatingGame, estimate_reference_ratings
 
@@ -216,7 +216,7 @@ def _calibration_rating_games(
                 pair_id=game.pair_id,
                 white_id=game.white_id,
                 black_id=game.black_id,
-                outcome=_OUTCOME_SCORES[game.outcome],
+                outcome=outcome_score(game.outcome),
                 transcript_fingerprint=game.fingerprint,
                 invalid=False,
                 rating_version_id=version.id,

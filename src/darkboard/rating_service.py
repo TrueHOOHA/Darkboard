@@ -1,5 +1,5 @@
 from darkboard.domain import MatchPurpose
-from darkboard.match import Outcome
+from darkboard.evidence import outcome_score
 from darkboard.rating import (
     RatingEstimate,
     RatingGame,
@@ -8,12 +8,6 @@ from darkboard.rating import (
 )
 from darkboard.storage.records import MatchRecord, RatingVersionRecord
 from darkboard.store import Store
-
-_OUTCOME_SCORES = {
-    Outcome.WHITE_WIN.value: 1.0,
-    Outcome.BLACK_WIN.value: 0.0,
-    Outcome.DRAW.value: 0.5,
-}
 
 
 def _validate_game_kind(version: RatingVersionRecord, matches: list[MatchRecord]) -> None:
@@ -28,12 +22,14 @@ def rating_games(matches: list[MatchRecord]) -> list[RatingGame]:
     games = []
     for match in matches:
         if match.status == "completed":
-            score = _OUTCOME_SCORES.get(match.outcome) if match.outcome is not None else None
-            if score is None:
+            try:
+                if match.outcome is None:
+                    raise ValueError
+                outcome = outcome_score(match.outcome)
+            except ValueError:
                 raise ValueError(
                     f"Completed match {match.id} has unknown outcome {match.outcome!r}."
-                )
-            outcome = score
+                ) from None
             invalid = False
         else:
             # Invalid matches keep a placeholder outcome but are always excluded.
