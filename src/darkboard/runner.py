@@ -5,11 +5,11 @@ import uuid
 from itertools import combinations
 
 from darkboard.demo import ScriptedPlayer
-from darkboard.domain import GameKind, MatchPurpose
+from darkboard.domain import GameKind
 from darkboard.match import MatchEvent, MatchService
 from darkboard.openai_player import OpenAICompatiblePlayer
 from darkboard.players import AIPlayer, InfrastructureError
-from darkboard.rating_service import RatingService
+from darkboard.rating_lifecycle import RatingLifecycle
 from darkboard.storage.records import (
     EvaluationBatchRecord,
     MatchOrigin,
@@ -24,7 +24,7 @@ class MatchRunner:
     def __init__(self, store: Store, api_keys: dict[str, str]) -> None:
         self._store = store
         self._api_keys = api_keys
-        self._ratings = RatingService(store)
+        self._lifecycle = RatingLifecycle(store)
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._subscribers: dict[str, set[asyncio.Queue[MatchEvent]]] = {}
 
@@ -161,7 +161,7 @@ class MatchRunner:
 
     def recover_interrupted(self) -> None:
         self._store.matches.invalidate_interrupted()
-        self._ratings.finalize_pending()
+        self._lifecycle.recover_pending()
 
     async def _run(self, record: MatchRecord) -> None:
         players: list[AIPlayer] = []
@@ -204,13 +204,7 @@ class MatchRunner:
                         await player.close()
             finally:
                 try:
-                    if record.rating_version_id is not None:
-                        if record.purpose is MatchPurpose.CALIBRATION:
-                            self._ratings.finalize_calibration(record.rating_version_id)
-                        elif (
-                            record.purpose is MatchPurpose.CANDIDATE and record.batch_id is not None
-                        ):
-                            self._ratings.finalize_evaluation(record.batch_id)
+                    self._lifecycle.match_settled(record)
                 finally:
                     self._tasks.pop(record.id, None)
 
@@ -225,4 +219,4 @@ class MatchRunner:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self._ratings.finalize_pending()
+        self._lifecycle.recover_pending()

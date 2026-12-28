@@ -2,8 +2,10 @@ import sqlite3
 
 import pytest
 
-from darkboard.domain import GameKind, MatchPurpose
-from darkboard.rating_service import RatingService
+from darkboard.domain import GameKind, MatchPurpose, Outcome, TerminationReason
+from darkboard.match import MatchResult, MatchStatus
+from darkboard.rating import RatingEstimate
+from darkboard.rating_lifecycle import RatingLifecycle
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import MatchOrigin
 from darkboard.store import Store
@@ -337,10 +339,168 @@ def test_rating_service_rejects_match_with_mismatched_game_kind(tmp_path) -> Non
             connection.close()
 
         with pytest.raises(ValueError, match="game kind"):
-            RatingService(store).finalize_calibration(version.id)
+            RatingLifecycle(store).recover_pending()
         current = store.ratings.get_version(version.id)
         assert current is not None
         assert current.status == "calibrating"
+    finally:
+        store.close()
+
+
+def finish_match(store: Store, match_id: str, fingerprint: str) -> None:
+    store.matches.finish(
+        match_id,
+        MatchResult(
+            status=MatchStatus.COMPLETED,
+            outcome=Outcome.WHITE_WIN,
+            reason=TerminationReason.RESIGNATION,
+            plies=0,
+            events=(),
+            white_dialogue=(),
+            black_dialogue=(),
+        ),
+        fingerprint,
+    )
+
+
+def finish_test_match(
+    store: Store,
+    *,
+    pair_id: str,
+    white_id: str,
+    black_id: str,
+    origin: MatchOrigin,
+    fingerprint: str,
+):
+    match = store.matches.create(
+        pair_id=pair_id,
+        white_id=white_id,
+        black_id=black_id,
+        origin=origin,
+    )
+    finish_match(store, match.id, fingerprint)
+    return match
+
+
+def test_rating_lifecycle_recovers_interrupted_calibration_without_counting_invalid_match(
+    tmp_path,
+) -> None:
+    store = Store(tmp_path / "var")
+    try:
+        white = create_player(store, "White")
+        black = create_player(store, "Black")
+        version = store.ratings.create_version(
+            name="v1", player_ids=[white.id, black.id], game_kind="chess"
+        )
+        origin = MatchOrigin.calibration(version.id)
+        finish_test_match(
+            store,
+            pair_id="pair-finished",
+            white_id=white.id,
+            black_id=black.id,
+            origin=origin,
+            fingerprint="finished",
+        )
+        store.matches.create(
+            pair_id="pair-interrupted",
+            white_id=black.id,
+            black_id=white.id,
+            origin=origin,
+        )
+        lifecycle = RatingLifecycle(store)
+
+        lifecycle.recover_pending()
+        current = store.ratings.get_version(version.id)
+        assert current is not None
+        assert current.status == "calibrating"
+
+        store.matches.invalidate_interrupted()
+        lifecycle.recover_pending()
+        current = store.ratings.get_version(version.id)
+        assert current is not None
+        assert current.status == "ready"
+        assert set(store.ratings.reference_rating_map(version.id)) == {white.id, black.id}
+        entries = store.ratings.leaderboard(version.id)
+        assert all(entry.effective_games == 1 for entry in entries)
+    finally:
+        store.close()
+
+
+def test_rating_lifecycle_finalizes_candidate_evidence_scope_within_version(tmp_path) -> None:
+    store = Store(tmp_path / "var")
+    try:
+        ref_a = create_player(store, "Ref A")
+        ref_b = create_player(store, "Ref B")
+        candidate = create_player(store, "Candidate")
+        version = store.ratings.create_version(
+            name="v1", player_ids=[ref_a.id, ref_b.id], game_kind="chess"
+        )
+        store.ratings.save_reference_ratings(
+            version.id,
+            {
+                ref_a.id: RatingEstimate(ref_a.id, 1510.0, 1490.0, 1530.0, 4, 0),
+                ref_b.id: RatingEstimate(ref_b.id, 1490.0, 1470.0, 1510.0, 4, 0),
+            },
+        )
+        baseline = store.ratings.leaderboard(version.id)
+        assert all(entry.rating is not None for entry in baseline)
+        lifecycle = RatingLifecycle(store)
+
+        first_batch = store.ratings.create_batch(
+            rating_version_id=version.id, candidate_id=candidate.id
+        )
+        first_match = finish_test_match(
+            store,
+            pair_id="pair-1",
+            white_id=candidate.id,
+            black_id=ref_a.id,
+            origin=MatchOrigin.candidate(version.id, first_batch.id),
+            fingerprint="candidate-1",
+        )
+        lifecycle.match_settled(first_match)
+        completed_first = store.ratings.get_batch(first_batch.id)
+        assert completed_first is not None
+        assert completed_first.status == "completed"
+        candidate_entry = next(
+            entry
+            for entry in store.ratings.leaderboard(version.id)
+            if entry.player_id == candidate.id
+        )
+        assert candidate_entry.effective_games == 1
+
+        second_batch = store.ratings.create_batch(
+            rating_version_id=version.id, candidate_id=candidate.id
+        )
+        second_match_a = finish_test_match(
+            store,
+            pair_id="pair-2",
+            white_id=candidate.id,
+            black_id=ref_a.id,
+            origin=MatchOrigin.candidate(version.id, second_batch.id),
+            fingerprint="candidate-2a",
+        )
+        second_running = store.matches.create(
+            pair_id="pair-2",
+            white_id=ref_b.id,
+            black_id=candidate.id,
+            origin=MatchOrigin.candidate(version.id, second_batch.id),
+        )
+        lifecycle.match_settled(second_match_a)
+        still_running = store.ratings.get_batch(second_batch.id)
+        assert still_running is not None
+        assert still_running.status == "running"
+
+        finish_match(store, second_running.id, "candidate-2b")
+        lifecycle.match_settled(second_running)
+        completed_second = store.ratings.get_batch(second_batch.id)
+        assert completed_second is not None
+        assert completed_second.status == "completed"
+        candidate_entry = next(
+            entry
+            for entry in store.ratings.leaderboard(version.id)
+            if entry.player_id == candidate.id
+        )
+        assert candidate_entry.effective_games == 3
     finally:
         store.close()
 

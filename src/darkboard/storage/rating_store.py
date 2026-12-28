@@ -299,22 +299,28 @@ class RatingStore:
                 (now, version_id),
             )
 
-    def save_candidate_rating(self, batch_id: str, estimate: RatingEstimate) -> None:
+    def save_candidate_rating(
+        self,
+        *,
+        rating_version_id: str,
+        candidate_id: str,
+        estimate: RatingEstimate,
+    ) -> None:
+        if estimate.player_id != candidate_id:
+            raise ValueError("candidate rating estimate does not match candidate id")
         with self._database.transaction() as connection:
-            row = connection.execute(
-                "SELECT * FROM evaluation_batches WHERE id = ?", (batch_id,)
-            ).fetchone()
-            if row is None:
-                raise RuntimeError("evaluation batch disappeared")
-            batch = EvaluationBatchRecord(**dict(row))
             self._upsert_ratings_locked(
                 connection,
                 table="candidate_ratings",
-                version_id=batch.rating_version_id,
-                estimates=((estimate.player_id, estimate),),
+                version_id=rating_version_id,
+                estimates=((candidate_id, estimate),),
             )
+
+    def complete_batch(self, batch_id: str) -> None:
+        with self._database.transaction() as connection:
             connection.execute(
-                "UPDATE evaluation_batches SET status = 'completed', completed_at = ? WHERE id = ?",
+                "UPDATE evaluation_batches SET status = 'completed', completed_at = ? "
+                "WHERE id = ? AND status = 'running'",
                 (datetime.now(UTC).isoformat(), batch_id),
             )
 

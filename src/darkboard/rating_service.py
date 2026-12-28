@@ -1,4 +1,7 @@
-from darkboard.domain import MatchPurpose
+from __future__ import annotations
+
+from dataclasses import dataclass
+
 from darkboard.evidence import outcome_score
 from darkboard.rating import (
     RatingEstimate,
@@ -6,8 +9,27 @@ from darkboard.rating import (
     estimate_candidate_rating,
     estimate_reference_ratings,
 )
-from darkboard.storage.records import MatchRecord, RatingVersionRecord
+from darkboard.storage.records import (
+    EvaluationBatchRecord,
+    MatchRecord,
+    RatingVersionRecord,
+)
 from darkboard.store import Store
+
+
+@dataclass(frozen=True)
+class CandidateEvidenceScope:
+    """All candidate evidence for one player within one rating version."""
+
+    rating_version_id: str
+    candidate_id: str
+
+    @classmethod
+    def from_batch(cls, batch: EvaluationBatchRecord) -> CandidateEvidenceScope:
+        return cls(
+            rating_version_id=batch.rating_version_id,
+            candidate_id=batch.candidate_id,
+        )
 
 
 def _validate_game_kind(version: RatingVersionRecord, matches: list[MatchRecord]) -> None:
@@ -54,17 +76,16 @@ def rating_games(matches: list[MatchRecord]) -> list[RatingGame]:
 
 
 class RatingService:
+    """Estimate and persist ratings for an explicit, already-complete evidence set."""
+
     def __init__(self, store: Store) -> None:
         self._store = store
 
-    def finalize_calibration(self, version_id: str) -> None:
+    def finalize_calibration(self, version_id: str, matches: list[MatchRecord]) -> None:
         version = self._store.ratings.get_version(version_id)
-        if version is None or version.status != "calibrating":
-            return
-        matches = self._store.matches.for_version(version_id, MatchPurpose.CALIBRATION)
+        if version is None:
+            raise ValueError("calibration references a missing rating version")
         _validate_game_kind(version, matches)
-        if any(match.status == "running" for match in matches):
-            return
         estimates = estimate_reference_ratings(rating_games(matches))
         if not matches:
             estimates = {
@@ -80,29 +101,23 @@ class RatingService:
             }
         self._store.ratings.save_reference_ratings(version_id, estimates)
 
-    def finalize_evaluation(self, batch_id: str) -> None:
-        batch = self._store.ratings.get_batch(batch_id)
-        if batch is None or batch.status != "running":
-            return
-        version = self._store.ratings.get_version(batch.rating_version_id)
+    def finalize_evaluation(
+        self,
+        scope: CandidateEvidenceScope,
+        matches: list[MatchRecord],
+    ) -> None:
+        version = self._store.ratings.get_version(scope.rating_version_id)
         if version is None:
-            raise ValueError("evaluation batch references a missing rating version")
-        batch_matches = self._store.matches.for_batch(batch_id)
-        matches = self._store.matches.for_candidate(batch.rating_version_id, batch.candidate_id)
-        _validate_game_kind(version, [*batch_matches, *matches])
-        if any(match.status == "running" for match in batch_matches):
-            return
-        references = self._store.ratings.reference_rating_map(batch.rating_version_id)
+            raise ValueError("evaluation references a missing rating version")
+        _validate_game_kind(version, matches)
+        references = self._store.ratings.reference_rating_map(scope.rating_version_id)
         estimate = estimate_candidate_rating(
-            batch.candidate_id,
+            scope.candidate_id,
             references,
             rating_games(matches),
         )
-        self._store.ratings.save_candidate_rating(batch_id, estimate)
-
-    def finalize_pending(self) -> None:
-        for version in self._store.ratings.list_versions():
-            if version.status == "calibrating":
-                self.finalize_calibration(version.id)
-        for batch in self._store.ratings.list_running_batches():
-            self.finalize_evaluation(batch.id)
+        self._store.ratings.save_candidate_rating(
+            rating_version_id=scope.rating_version_id,
+            candidate_id=scope.candidate_id,
+            estimate=estimate,
+        )
