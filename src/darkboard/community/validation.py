@@ -7,40 +7,16 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from darkboard.adjudication import AdjudicationError, adjudicate_replay
 from darkboard.community.errors import CommunityError, CommunityErrorCode
 from darkboard.domain import GameKind, Outcome, TerminationReason
-from darkboard.game_rules import InvalidMoveError, game_spec
+from darkboard.game_rules import game_spec
 
 _OUTCOME_SCORES: dict[str, float] = {
     Outcome.WHITE_WIN.value: 1.0,
     Outcome.BLACK_WIN.value: 0.0,
     Outcome.DRAW.value: 0.5,
 }
-
-
-_NATURAL_REASONS = frozenset(
-    {
-        TerminationReason.CHECKMATE,
-        TerminationReason.STALEMATE,
-        TerminationReason.INSUFFICIENT_MATERIAL,
-        TerminationReason.REPETITION,
-        TerminationReason.PERPETUAL_CHECK,
-        TerminationReason.MOVE_COUNT_DRAW,
-        TerminationReason.AUTOMATIC_DRAW,
-        TerminationReason.SCORING,
-    }
-)
-_FORFEIT_REASONS = frozenset(
-    {
-        TerminationReason.RESIGNATION,
-        TerminationReason.ILLEGAL_MOVES,
-        TerminationReason.TIMEOUT,
-        TerminationReason.REFUSAL,
-    }
-)
-_ALLOWED_COMPLETED_REASONS = frozenset(
-    {*_NATURAL_REASONS, *_FORFEIT_REASONS, TerminationReason.MOVE_LIMIT}
-)
 
 
 _ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
@@ -163,41 +139,18 @@ def verify_replayed_game(
         reason_value = TerminationReason(reason)
     except ValueError:
         raise CommunityError("unknown termination reason") from None
-    if reason_value not in _ALLOWED_COMPLETED_REASONS:
-        raise CommunityError("termination reason is not a completed Match Result")
 
     rules = game_spec(kind).rules_factory()
-    for index, move in enumerate(moves):
-        if not isinstance(move, str):
-            raise CommunityError(f"move at ply {index + 1} must be text")
-        try:
-            rules.apply_move(move)
-        except InvalidMoveError:
-            raise CommunityError(f"illegal move at ply {index + 1}") from None
-        automatic = rules.automatic_result()
-        if automatic is not None and index < len(moves) - 1:
-            raise CommunityError("game continues after automatic result")
-
-    automatic = rules.automatic_result()
-    if reason_value is TerminationReason.MOVE_LIMIT:
-        if automatic is not None or plies < max_plies or outcome_value is not Outcome.DRAW:
-            raise CommunityError("move limit result does not match replayed position")
-        return
-    if reason_value in _NATURAL_REASONS:
-        if (
-            automatic is None
-            or automatic.reason is not reason_value
-            or automatic.outcome is not outcome_value
-        ):
-            raise CommunityError("outcome and reason do not match replayed position")
-        return
-    if automatic is not None:
-        raise CommunityError("forfeit recorded after game already ended")
-    if plies >= max_plies:
-        raise CommunityError("forfeit recorded after move limit")
-    expected_winner = Outcome.BLACK_WIN if rules.to_move == "white" else Outcome.WHITE_WIN
-    if outcome_value is not expected_winner:
-        raise CommunityError("forfeit winner does not match side to move")
+    try:
+        adjudicate_replay(
+            rules,
+            moves,
+            outcome=outcome_value,
+            reason=reason_value,
+            max_plies=max_plies,
+        )
+    except AdjudicationError as error:
+        raise CommunityError(str(error)) from None
 
 
 def _parse_moves(value: Any, label: str) -> tuple[str, ...]:

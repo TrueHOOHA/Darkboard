@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from darkboard.adjudication import adjudicate_after_move
 from darkboard.domain import (
     GameKind,
     MatchStatus,
@@ -190,11 +191,9 @@ class MatchService:
                 san=applied.notation,
                 fen=applied.position,
             )
-            automatic = self._rules.automatic_result()
-            if automatic is not None:
-                return self._result(automatic.outcome, automatic.reason)
-            if self._rules.plies >= self._max_plies:
-                return self._result(Outcome.DRAW, TerminationReason.MOVE_LIMIT)
+            adjudication = adjudicate_after_move(self._rules, max_plies=self._max_plies)
+            if adjudication is not None:
+                return self._result(adjudication.outcome, adjudication.reason)
             introduce = opponent not in self._introduced_sides
             self._record_message(
                 opponent,
