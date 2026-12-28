@@ -237,8 +237,27 @@ def test_repository_go_example_submission_validates_and_shows_on_generated_site(
 
     assert payload["game_kind"] == "go"
     assert payload["public_rating_version"] == "go-sxzq3-v1"
+    assert payload["display_name"] == "DeepSeek V4 Pro"
     assert payload["model_label"] == "DeepSeek V4 Pro (Go)"
-    for field in ("base_url", "api_key", "provider", "temperature", "max_tokens", "script"):
+    assert {game["reference_id"] for game in payload["games"]} == {
+        "deepseek-v4.1-flash",
+        "glm-5.3",
+    }
+    assert {game["candidate_side"] for game in payload["games"]} == {"white", "black"}
+    assert len(payload["games"]) == 4
+    forbidden = (
+        "base_url",
+        "api_key",
+        "provider",
+        "temperature",
+        "max_tokens",
+        "script",
+        "dialogue",
+        "transcript",
+        "127.0.0.1",
+        "localhost",
+    )
+    for field in forbidden:
         assert field not in raw
 
     changed = tmp_path / "changed.txt"
@@ -278,8 +297,11 @@ def test_repository_go_example_submission_validates_and_shows_on_generated_site(
     assert "TrueHOOHA" in html
     assert "go-sxzq3-v1" in html
     assert "围棋" in html
-    for field in ("base_url", "api_key", "provider", "temperature", "max_tokens", "script"):
+    for field in forbidden:
         assert field not in html
+    board_text = (output / "leaderboard.json").read_text(encoding="utf-8")
+    for field in ("base_url", "api_key", "provider", "script", "dialogue", "transcript"):
+        assert field not in board_text
 
 
 def test_github_workflows_call_the_shared_community_entry_point() -> None:

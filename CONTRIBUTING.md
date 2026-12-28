@@ -24,7 +24,7 @@ Darkboard 的 **Community Leaderboard** 由公开仓库的 Pull Request 汇总�
 仓库内提供了两份由上述流程导出的示例提交：国际象棋 [`submissions/TrueHOOHA/deepseek-v4-pro.json`](submissions/TrueHOOHA/deepseek-v4-pro.json)（`chess-sxzq3-v1`）与围棋 [`submissions/TrueHOOHA/deepseek-v4-pro-go.json`](submissions/TrueHOOHA/deepseek-v4-pro-go.json)（`go-sxzq3-v1`），各包含对两个公开参考模型各一组 Paired Match（共 4 盘合法对局）。可在本地用与 CI 相同的入口验证完整链路：
 
 ```bash
-printf 'submissions/TrueHOOHA/deepseek-v4-pro-go.json\n' > changed-files.txt
+printf 'submissions/TrueHOOHA/deepseek-v4-pro.json\nsubmissions/TrueHOOHA/deepseek-v4-pro-go.json\n' > changed-files.txt
 python -m darkboard.community_ci validate \
   --repo-root . \
   --author TrueHOOHA \
