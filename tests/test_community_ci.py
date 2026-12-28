@@ -261,7 +261,7 @@ def test_cli_freezes_benchmark_from_local_calibration_store(tmp_path) -> None:
 def test_cli_rejects_malformed_game_kind_cleanly(tmp_path) -> None:
     repo = tmp_path / "repo"
     payload = valid_submission()
-    payload["game_kind"] = "go"
+    payload["game_kind"] = "weiqi"
     write_submission(repo, "submissions/Alice/model-one.json", payload)
     changed = tmp_path / "changed.txt"
     changed.write_text("submissions/Alice/model-one.json\n", encoding="utf-8")

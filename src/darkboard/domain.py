@@ -21,6 +21,7 @@ class GameKind(StrEnum):
 
     CHESS = "chess"
     XIANGQI = "xiangqi"
+    GO = "go"
 
     @classmethod
     def parse(cls, value: GameKind | str) -> GameKind:
@@ -52,6 +53,7 @@ class TerminationReason(StrEnum):
     MOVE_COUNT_DRAW = "move_count_draw"
     AUTOMATIC_DRAW = "automatic_draw"
     MOVE_LIMIT = "move_limit"
+    SCORING = "scoring"
     RESIGNATION = "resignation"
     ILLEGAL_MOVES = "illegal_moves"
     TIMEOUT = "timeout"

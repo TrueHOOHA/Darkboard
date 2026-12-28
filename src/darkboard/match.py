@@ -37,8 +37,6 @@ __all__ = [
     "TerminationReason",
 ]
 
-_INVALID_RESPONSE_MESSAGE = "Invalid response. Reply with one legal coordinate move or resign."
-
 
 @dataclass(frozen=True)
 class MatchEvent:
@@ -70,7 +68,7 @@ class MatchService:
         white: AIPlayer,
         black: AIPlayer,
         game_kind: GameKind | str = GameKind.CHESS,
-        max_plies: int = 300,
+        max_plies: int | None = None,
         timeout_seconds: float = 120,
         on_event: Callable[[MatchEvent], None] | None = None,
     ) -> None:
@@ -82,7 +80,7 @@ class MatchService:
             "black": [Message("system", self._spec.system_prompt)],
         }
         self._introduced_sides: set[str] = set()
-        self._max_plies = max_plies
+        self._max_plies = self._spec.max_plies if max_plies is None else max_plies
         self._timeout_seconds = timeout_seconds
         self._on_event = on_event
         self._events: list[MatchEvent] = []
@@ -183,7 +181,7 @@ class MatchService:
                     self._record("invalid_response", actor, response)
                     if attempt == 1:
                         return self._forfeit(actor, TerminationReason.ILLEGAL_MOVES)
-                    self._record_message(actor, "user", _INVALID_RESPONSE_MESSAGE)
+                    self._record_message(actor, "user", self._spec.invalid_response_message)
             self._record(
                 "move",
                 actor,

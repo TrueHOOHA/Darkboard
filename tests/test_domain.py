@@ -24,10 +24,12 @@ def create_player(store: Store, name: str):
 def test_game_kind_is_closed_with_safe_parse() -> None:
     assert GameKind.CHESS.value == "chess"
     assert GameKind.XIANGQI.value == "xiangqi"
+    assert GameKind.GO.value == "go"
     assert GameKind.parse("chess") is GameKind.CHESS
     assert GameKind.parse("xiangqi") is GameKind.XIANGQI
+    assert GameKind.parse("go") is GameKind.GO
     assert GameKind.parse(GameKind.XIANGQI) is GameKind.XIANGQI
-    for unsupported in ("go", "", "unknown"):
+    for unsupported in ("weiqi", "", "unknown"):
         with pytest.raises(ValueError):
             GameKind.parse(unsupported)
 
@@ -43,7 +45,7 @@ def test_match_origin_accepts_legacy_strings_and_validates_combinations() -> Non
     assert origin.game_kind is GameKind.XIANGQI
 
     with pytest.raises(ValueError):
-        MatchOrigin.calibration("v1", game_kind="go")
+        MatchOrigin.calibration("v1", game_kind="weiqi")
     with pytest.raises(ValueError):
         MatchOrigin(rating_version_id=None, purpose="candidate", batch_id="b1")
 
@@ -56,7 +58,7 @@ def test_start_calibration_rejects_unsupported_game_kind_before_creating_records
         white = create_player(store, "White")
         black = create_player(store, "Black")
         runner = MatchRunner(store, {})
-        for game_kind in ("go", "unknown", ""):
+        for game_kind in ("weiqi", "unknown", ""):
             with pytest.raises(ValueError):
                 runner.start_calibration(
                     name=f"bad-{game_kind or 'empty'}",

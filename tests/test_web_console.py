@@ -1206,11 +1206,11 @@ def test_match_api_validates_game_kind_and_defaults_to_chess(page: Page, live_se
 
     bad_kind = page.request.post(
         f"{live_server}/api/matches",
-        data=json.dumps({"white_id": white_id, "black_id": black_id, "game_kind": "go"}),
+        data=json.dumps({"white_id": white_id, "black_id": black_id, "game_kind": "weiqi"}),
         headers={"Content-Type": "application/json"},
     )
     assert bad_kind.status == 422
-    assert "go" in bad_kind.json()["detail"]
+    assert "weiqi" in bad_kind.json()["detail"]
 
     bad_version = page.request.post(
         f"{live_server}/api/rating-versions",
@@ -1218,7 +1218,7 @@ def test_match_api_validates_game_kind_and_defaults_to_chess(page: Page, live_se
             {
                 "name": "bad",
                 "player_ids": [white_id, black_id],
-                "game_kind": "go",
+                "game_kind": "weiqi",
             }
         ),
         headers={"Content-Type": "application/json"},

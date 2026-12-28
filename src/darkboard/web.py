@@ -20,7 +20,7 @@ from darkboard.community import (
     CommunityService,
 )
 from darkboard.domain import GameKind
-from darkboard.game_rules import GAME_SPECS, game_spec
+from darkboard.game_rules import game_spec
 from darkboard.openai_player import DEFAULT_MAX_TOKENS
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import (
@@ -36,7 +36,7 @@ PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
 TEMPLATES.env.globals["game_spec"] = game_spec
 TEMPLATES.env.globals["default_max_tokens"] = DEFAULT_MAX_TOKENS
-MATRIX_GAME_KINDS = tuple(GAME_SPECS)
+MATRIX_GAME_KINDS = (GameKind.CHESS, GameKind.XIANGQI)
 
 
 class PlayerRequest(BaseModel):

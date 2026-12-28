@@ -27,6 +27,22 @@ Do not use code fences, explanations, or any other text."""
 XIANGQI_PROTOCOL_VERSION = "darkboard-blind-xiangqi-v1"
 XIANGQI_INITIAL_FEN = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
 
+GO_SYSTEM_PROMPT = """You are playing blind Go (weiqi) through a text referee.
+The game starts from the standard 19x19 empty board. Black moves first. You never receive a board,
+FEN, legal-move list, or position summary. Track the position from the dialogue.
+Reply with exactly one move such as d4 or q16, or pass, or resign.
+Do not use code fences, explanations, or any other text."""
+
+GO_PROTOCOL_VERSION = "darkboard-blind-go-v1"
+GO_INITIAL_FEN = "/".join(["." * 19] * 19) + " b 0 1"
+
+_DEFAULT_INVALID_RESPONSE_MESSAGE = (
+    "Invalid response. Reply with one legal coordinate move or resign."
+)
+_GO_INVALID_RESPONSE_MESSAGE = (
+    "Invalid response. Reply with one legal coordinate move, pass, or resign."
+)
+
 _CHESS_COORDINATE = re.compile(r"[a-h][1-8][a-h][1-8][nbrq]?")
 
 
@@ -77,6 +93,8 @@ class GameKindSpec:
     initial_notice: str
     introduce_second_mover: bool
     rules_factory: Callable[[], GameRules]
+    max_plies: int
+    invalid_response_message: str
 
     def side_label(self, actor: str) -> str:
         if actor == "white":
@@ -169,6 +187,12 @@ def _create_xiangqi_rules() -> GameRules:
     return XiangqiPosition()
 
 
+def _create_go_rules() -> GameRules:
+    from darkboard.go import GoPosition
+
+    return GoPosition()
+
+
 CHESS_SPEC = GameKindSpec(
     kind=GameKind.CHESS,
     label="国际象棋",
@@ -182,6 +206,8 @@ CHESS_SPEC = GameKindSpec(
     initial_notice="The game is ready.",
     introduce_second_mover=False,
     rules_factory=ChessRules,
+    max_plies=300,
+    invalid_response_message=_DEFAULT_INVALID_RESPONSE_MESSAGE,
 )
 
 XIANGQI_SPEC = GameKindSpec(
@@ -197,11 +223,31 @@ XIANGQI_SPEC = GameKindSpec(
     initial_notice="Red moves first.",
     introduce_second_mover=True,
     rules_factory=_create_xiangqi_rules,
+    max_plies=300,
+    invalid_response_message=_DEFAULT_INVALID_RESPONSE_MESSAGE,
+)
+
+GO_SPEC = GameKindSpec(
+    kind=GameKind.GO,
+    label="围棋",
+    first_side_label="黑方",
+    second_side_label="白方",
+    first_side_name="Black",
+    second_side_name="White",
+    protocol_version=GO_PROTOCOL_VERSION,
+    system_prompt=GO_SYSTEM_PROMPT,
+    initial_fen=GO_INITIAL_FEN,
+    initial_notice="Black moves first.",
+    introduce_second_mover=True,
+    rules_factory=_create_go_rules,
+    max_plies=600,
+    invalid_response_message=_GO_INVALID_RESPONSE_MESSAGE,
 )
 
 GAME_SPECS: dict[GameKind, GameKindSpec] = {
     GameKind.CHESS: CHESS_SPEC,
     GameKind.XIANGQI: XIANGQI_SPEC,
+    GameKind.GO: GO_SPEC,
 }
 
 

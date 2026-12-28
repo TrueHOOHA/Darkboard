@@ -490,6 +490,126 @@ async def test_xiangqi_natural_terminal_takes_priority_over_move_limit() -> None
     assert repetition.reason is TerminationReason.REPETITION
 
 
+def go_service(
+    white_moves: list[str],
+    black_moves: list[str],
+    *,
+    max_plies: int | None = None,
+) -> MatchService:
+    return MatchService(
+        white=ScriptedPlayer(white_moves),
+        black=ScriptedPlayer(black_moves),
+        game_kind="go",
+        max_plies=max_plies,
+    )
+
+
+@pytest.mark.anyio
+async def test_go_referee_scores_after_two_consecutive_passes() -> None:
+    result = await go_service(["pass"], ["pass"]).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.SCORING
+    assert result.plies == 2
+    move_events = [event for event in result.events if event.kind == "move"]
+    assert [event.move_uci for event in move_events] == ["pass", "pass"]
+    for event in move_events:
+        assert event.san is None
+        assert event.fen is not None
+        parts = event.fen.split()
+        assert len(parts) == 4
+        assert len(parts[0].split("/")) == 19
+        assert parts[2:] == ["0", "1"]
+    assert result.events[-1].content == "completed:scoring"
+
+
+@pytest.mark.anyio
+async def test_go_referee_records_coordinates_pass_and_snapshots() -> None:
+    result = await go_service(["d4", "pass"], ["q16", "pass"]).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.SCORING
+    assert result.plies == 4
+    move_events = [event for event in result.events if event.kind == "move"]
+    assert [event.move_uci for event in move_events] == ["d4", "q16", "pass", "pass"]
+    assert [event.fen.split()[1] for event in move_events if event.fen] == ["w", "b", "w", "b"]
+    assert all(event.san is None for event in move_events)
+    passed = [event for event in move_events if event.move_uci == "pass"]
+    assert passed[0].fen is not None and passed[1].fen is not None
+    assert passed[0].fen.split()[0] == passed[1].fen.split()[0]
+
+
+@pytest.mark.anyio
+async def test_go_dialogues_keep_players_blind_and_identify_sides() -> None:
+    result = await go_service(["d4", "a1", "pass"], ["pass", "pass"]).run()
+
+    black_player_text = "\n".join(message.content for message in result.white_dialogue)
+    white_player_text = "\n".join(message.content for message in result.black_dialogue)
+    for text in (black_player_text, white_player_text):
+        assert "blind Go" in text
+        assert "19x19" in text
+        assert "Black moves first" in text
+        assert "FEN:" not in text
+        assert "Legal moves:" not in text
+        assert "..................." not in text
+    assert result.white_dialogue[1].content == (
+        "You are Black. Black moves first. Submit your first move."
+    )
+    assert result.black_dialogue[1].content == (
+        "You are White. Opponent move: d4. Submit your next move."
+    )
+    assert "Opponent move: a1. Submit your next move." in white_player_text
+    assert "Opponent move: pass. Submit your next move." in black_player_text
+    assert "You are Black." not in white_player_text
+
+
+@pytest.mark.anyio
+async def test_go_illegal_response_retry_mentions_pass() -> None:
+    result = await go_service(["i5", "d4"], ["resign"]).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.WHITE_WIN
+    assert result.reason is TerminationReason.RESIGNATION
+    assert result.plies == 1
+    invalid = [event for event in result.events if event.kind == "invalid_response"]
+    assert [event.content for event in invalid] == ["i5"]
+    black_dialogue = [message.content for message in result.white_dialogue]
+    assert (
+        "Invalid response. Reply with one legal coordinate move, pass, or resign." in black_dialogue
+    )
+
+
+@pytest.mark.anyio
+async def test_go_second_consecutive_illegal_response_forfeits() -> None:
+    result = await go_service(["i5", "i5"], []).run()
+
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.ILLEGAL_MOVES
+    assert result.plies == 0
+
+
+@pytest.mark.anyio
+async def test_go_scoring_takes_priority_over_move_limit() -> None:
+    result = await go_service(["pass"], ["pass"], max_plies=2).run()
+
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.SCORING
+
+
+@pytest.mark.anyio
+async def test_go_default_move_limit_is_600() -> None:
+    columns = "abcdefghjklmnopqrst"
+    white_stones = [f"{columns[index % 19]}{index // 19 + 1}" for index in range(300)]
+    result = await go_service(["pass"] * 300, white_stones).run()
+
+    assert result.status is MatchStatus.COMPLETED
+    assert result.outcome is Outcome.DRAW
+    assert result.reason is TerminationReason.MOVE_LIMIT
+    assert result.plies == 600
+
+
 @pytest.mark.anyio
 async def test_xiangqi_timeout_forfeits_like_chess() -> None:
     result = await MatchService(
