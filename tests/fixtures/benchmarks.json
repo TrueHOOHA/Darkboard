@@ -134,6 +134,63 @@
         "ref-a": 1780.511633405484,
         "ref-b": 1219.488366594516
       }
+    },
+    {
+      "id": "go-open-v1",
+      "game_kind": "go",
+      "protocol_version": "darkboard-blind-go-v1",
+      "reference_players": [
+        {
+          "id": "ref-a",
+          "display_name": "Reference A",
+          "model": "open-model-a:7b-q4",
+          "quantization": "Q4_K_M",
+          "temperature": 0.0,
+          "max_tokens": 2048
+        },
+        {
+          "id": "ref-b",
+          "display_name": "Reference B",
+          "model": "open-model-b:8b-q4",
+          "quantization": "Q4_K_M",
+          "temperature": 0.0,
+          "max_tokens": 2048
+        }
+      ],
+      "calibration_games": [
+        {
+          "pair_id": "go-cal-p1",
+          "white_id": "ref-a",
+          "black_id": "ref-b",
+          "outcome": "black_win",
+          "reason": "scoring",
+          "plies": 2,
+          "moves": [
+            "pass",
+            "pass"
+          ],
+          "fingerprint": "ef7bd7c2ab7a2a52884bb8cdafaf6111ca66fff5421d2061aee2cf379185ec35"
+        },
+        {
+          "pair_id": "go-cal-p1",
+          "white_id": "ref-b",
+          "black_id": "ref-a",
+          "outcome": "black_win",
+          "reason": "scoring",
+          "plies": 4,
+          "moves": [
+            "d4",
+            "q16",
+            "pass",
+            "pass"
+          ],
+          "fingerprint": "3095a8d46129c971d44f30c5785d65789efeb6094b3189942ebeaa64424e68cf"
+        }
+      ],
+      "frozen_reference_ratings": {
+        "ref-a": 1500.0,
+        "ref-b": 1500.0
+      }
     }
   ]
 }

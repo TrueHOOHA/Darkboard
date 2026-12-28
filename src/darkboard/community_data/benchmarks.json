@@ -143,6 +143,70 @@
           "temperature": 0.0
         }
       ]
+    },
+    {
+      "calibration_games": [
+        {
+          "black_id": "glm-5.3",
+          "fingerprint": "31dcae0da41bfc9175fc46b0db6ba5b0e2cabb60c842d259f0dd8606c43caa56",
+          "moves": [
+            "q16",
+            "d4",
+            "q4",
+            "d16"
+          ],
+          "outcome": "black_win",
+          "pair_id": "07e72e62db9c43fc94a5e32f1bf0ce2e",
+          "plies": 4,
+          "reason": "refusal",
+          "white_id": "deepseek-v4.1-flash"
+        },
+        {
+          "black_id": "deepseek-v4.1-flash",
+          "fingerprint": "1cc6ffa8b276babb236b6365339a9fc6491aafafe9c0d5d9feff13a33b9e3d6b",
+          "moves": [
+            "q16",
+            "d4",
+            "d16",
+            "q4",
+            "q10",
+            "d10",
+            "k10",
+            "k4",
+            "k16"
+          ],
+          "outcome": "white_win",
+          "pair_id": "07e72e62db9c43fc94a5e32f1bf0ce2e",
+          "plies": 9,
+          "reason": "refusal",
+          "white_id": "glm-5.3"
+        }
+      ],
+      "frozen_reference_ratings": {
+        "deepseek-v4.1-flash": 1219.488366594516,
+        "glm-5.3": 1780.511633405484
+      },
+      "game_kind": "go",
+      "id": "go-sxzq3-v1",
+      "protocol_version": "darkboard-blind-go-v1",
+      "reference_players": [
+        {
+          "display_name": "DeepSeek V4.1 Flash",
+          "id": "deepseek-v4.1-flash",
+          "max_tokens": 2048,
+          "model": "aliyun/deepseek-v4-flash",
+          "quantization": "unspecified",
+          "temperature": 0.0
+        },
+        {
+          "display_name": "GLM 5.3",
+          "id": "glm-5.3",
+          "max_tokens": 2048,
+          "model": "cloud/glm-latest",
+          "quantization": "unspecified",
+          "temperature": 0.0
+        }
+      ]
     }
   ]
 }

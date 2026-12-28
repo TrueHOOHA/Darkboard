@@ -1400,6 +1400,18 @@ def test_xiangqi_running_match_streams_board_updates(page: Page, live_server: st
 
 
 @pytest.mark.browser
+def test_community_page_displays_official_go_benchmark_without_keys(
+    page: Page, live_server: str
+) -> None:
+    page.goto(f"{live_server}/community")
+    expect(page.get_by_role("heading", name="社区跑分")).to_be_visible()
+    expect(page.get_by_text("go-sxzq3-v1").first).to_be_visible()
+    expect(page.get_by_text("darkboard-blind-go-v1").first).to_be_visible()
+    expect(page.get_by_text("aliyun/deepseek-v4-flash").first).to_be_visible()
+    expect(page.get_by_text("cloud/glm-latest").first).to_be_visible()
+
+
+@pytest.mark.browser
 def test_community_page_exports_sanitized_submission_from_browser(
     page: Page, community_live_server: str
 ) -> None:
@@ -1415,6 +1427,8 @@ def test_community_page_exports_sanitized_submission_from_browser(
     expect(page.get_by_text("Reference A").first).to_be_visible()
     expect(page.get_by_text("open-model-a:7b-q4").first).to_be_visible()
     expect(page.get_by_text("darkboard-blind-chess-v1").first).to_be_visible()
+    expect(page.get_by_text("go-open-v1").first).to_be_visible()
+    expect(page.get_by_text("darkboard-blind-go-v1").first).to_be_visible()
 
     def bind_reference_players(dialog) -> None:
         dialog.locator('[data-reference-binding="ref-a"]').select_option(label="Ref A Local")

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_community import valid_submission, write_submission
+from test_community import go_submission, valid_submission, write_submission
 
 CATALOG = Path(__file__).parent / "fixtures" / "benchmarks.json"
 
@@ -113,6 +113,68 @@ def test_cli_builds_static_site_from_repository_submissions(tmp_path) -> None:
         "versions"
     ]
     assert chess_versions[0]["candidates"][0]["owner"] == "Alice"
+
+
+def test_cli_validates_go_submission_and_builds_go_leaderboard(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    write_submission(repo, "submissions/Alice/go-one.json", go_submission())
+    changed = tmp_path / "changed.txt"
+    changed.write_text("submissions/Alice/go-one.json\n", encoding="utf-8")
+
+    result = run_cli(
+        "validate",
+        "--repo-root",
+        str(repo),
+        "--author",
+        "Alice",
+        "--changed-files",
+        str(changed),
+        "--catalog",
+        str(CATALOG),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "validated Alice/go-one" in result.stdout
+    assert "effective_games=4" in result.stdout
+
+    output = tmp_path / "site"
+    result = run_cli(
+        "build-site",
+        "--repo-root",
+        str(repo),
+        "--output",
+        str(output),
+        "--catalog",
+        str(CATALOG),
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads((output / "leaderboard.json").read_text(encoding="utf-8"))
+    go = next(kind for kind in data["game_kinds"] if kind["kind"] == "go")
+    version = next(item for item in go["versions"] if item["id"] == "go-open-v1")
+    assert version["protocol_version"] == "darkboard-blind-go-v1"
+    assert len(version["reference_anchors"]) == 2
+    assert version["candidates"][0]["owner"] == "Alice"
+    assert version["candidates"][0]["effective_games"] == 4
+    html = (output / "index.html").read_text(encoding="utf-8")
+    assert "Go One" in html
+    assert "go-open-v1" in html
+    assert "围棋" in html
+
+    tampered = go_submission()
+    tampered["games"][0]["outcome"] = "white_win"
+    write_submission(repo, "submissions/Alice/go-one.json", tampered)
+    result = run_cli(
+        "validate",
+        "--repo-root",
+        str(repo),
+        "--author",
+        "Alice",
+        "--changed-files",
+        str(changed),
+        "--catalog",
+        str(CATALOG),
+    )
+    assert result.returncode == 1
+    assert "outcome" in result.stderr or "reason" in result.stderr
 
 
 def test_repository_example_submission_validates_and_shows_on_generated_site(tmp_path) -> None:
