@@ -151,16 +151,14 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 
 ## 测试与检查
 
-安装开发依赖后：
+安装开发依赖后，运行统一检查入口（pytest、Ruff 检查与格式、mypy、行尾检查）：
 
 ```bash
-.venv/Scripts/python -m pytest
-.venv/Scripts/python -m ruff check .
-.venv/Scripts/python -m ruff format --check .
-.venv/Scripts/python -m mypy
+.venv/Scripts/python scripts/check.py   # Windows
+.venv/bin/python scripts/check.py       # macOS / Linux
 ```
 
-测试只使用模拟玩家与 `httpx.MockTransport`，不会调用付费模型。浏览器测试通过 Playwright 驱动本机 Microsoft Edge；其他平台可调整浏览器 fixture 后运行。
+测试只使用模拟玩家与 `httpx.MockTransport`，不会调用付费模型。浏览器测试通过 Playwright 驱动本机 Microsoft Edge；其他平台可调整浏览器 fixture 后运行。GitHub Actions 在 push 与 PR 上运行同一检查入口。
 
 ## 许可
 

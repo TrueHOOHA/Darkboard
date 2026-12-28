@@ -34,7 +34,6 @@ darkboard = ["templates/*.html", "static/*.css", "static/*.js", "community_data/
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
 markers = [
   "browser: browser-level tests using the installed Microsoft Edge",
 ]
