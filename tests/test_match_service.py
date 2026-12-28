@@ -582,6 +582,32 @@ async def test_go_illegal_response_retry_mentions_pass() -> None:
 
 
 @pytest.mark.anyio
+async def test_go_empty_response_timeout_and_infrastructure_errors() -> None:
+    refused = await go_service([""], []).run()
+    assert refused.outcome is Outcome.BLACK_WIN
+    assert refused.reason is TerminationReason.REFUSAL
+    assert refused.plies == 0
+
+    timed_out = await MatchService(
+        white=SlowPlayer(),
+        black=ScriptedPlayer([]),
+        game_kind="go",
+        timeout_seconds=0.001,
+    ).run()
+    assert timed_out.outcome is Outcome.BLACK_WIN
+    assert timed_out.reason is TerminationReason.TIMEOUT
+
+    invalid = await MatchService(
+        white=BrokenPlayer(),
+        black=ScriptedPlayer([]),
+        game_kind="go",
+    ).run()
+    assert invalid.status is MatchStatus.INVALID
+    assert invalid.outcome is None
+    assert invalid.reason is TerminationReason.INFRASTRUCTURE
+
+
+@pytest.mark.anyio
 async def test_go_second_consecutive_illegal_response_forfeits() -> None:
     result = await go_service(["i5", "i5"], []).run()
 

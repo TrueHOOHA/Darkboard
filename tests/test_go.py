@@ -141,6 +141,38 @@ def test_placing_a_stone_captures_a_multi_stone_chain() -> None:
     assert pos.fen() == expected
 
 
+def test_one_move_captures_two_separate_opponent_chains() -> None:
+    pos = GoPosition.from_fen(
+        fen_from_stones(
+            {
+                "b4": "B",
+                "c3": "B",
+                "c5": "B",
+                "f4": "B",
+                "e3": "B",
+                "e5": "B",
+                "c4": "W",
+                "e4": "W",
+            },
+            turn="b",
+        )
+    )
+    pos.apply_move("d4")
+    expected = fen_from_stones(
+        {
+            "b4": "B",
+            "c3": "B",
+            "c5": "B",
+            "f4": "B",
+            "e3": "B",
+            "e5": "B",
+            "d4": "B",
+        },
+        turn="w",
+    )
+    assert pos.fen() == expected
+
+
 def test_capture_happens_before_self_capture_check() -> None:
     pos = GoPosition.from_fen(
         fen_from_stones(
@@ -273,6 +305,57 @@ def test_stone_move_resets_consecutive_pass_counter() -> None:
     assert result is not None
     assert result.reason is TerminationReason.SCORING
     assert pos.plies == 4
+
+
+def test_white_territory_is_counted_in_area_scoring() -> None:
+    pos = GoPosition.from_fen(
+        fen_from_stones({"b19": "W", "a18": "W", "b1": "B", "a2": "B"}, turn="b")
+    )
+    pos.apply_move("pass")
+    pos.apply_move("pass")
+    result = pos.automatic_result()
+    assert result is not None
+    # White: 2 stones + 1 territory + 7.5 = 10.5; Black: 2 stones + 1 territory = 3.
+    assert result.outcome is Outcome.BLACK_WIN
+    assert result.reason is TerminationReason.SCORING
+
+
+def test_komi_half_point_boundary_decides_winner() -> None:
+    black_territory = {"b1": "B", "a2": "B"}
+    extra_black = ["e5", "f6", "g7", "h8", "j9", "k10"]
+    black_wins = GoPosition.from_fen(
+        fen_from_stones(
+            {
+                **black_territory,
+                **{point: "B" for point in extra_black},
+                "t19": "W",
+            },
+            turn="b",
+        )
+    )
+    black_wins.apply_move("pass")
+    black_wins.apply_move("pass")
+    result = black_wins.automatic_result()
+    assert result is not None
+    # Black: 8 stones + 1 territory = 9; White: 1 stone + 7.5 = 8.5.
+    assert result.outcome is Outcome.WHITE_WIN
+
+    white_wins = GoPosition.from_fen(
+        fen_from_stones(
+            {
+                **black_territory,
+                **{point: "B" for point in extra_black[:-1]},
+                "t19": "W",
+            },
+            turn="b",
+        )
+    )
+    white_wins.apply_move("pass")
+    white_wins.apply_move("pass")
+    white_result = white_wins.automatic_result()
+    assert white_result is not None
+    # Black: 7 stones + 1 territory = 8; White: 1 stone + 7.5 = 8.5.
+    assert white_result.outcome is Outcome.BLACK_WIN
 
 
 def test_neutral_empty_region_is_not_counted_for_either_color() -> None:

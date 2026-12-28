@@ -54,6 +54,10 @@ def test_chess_spec_exposes_static_contract_without_rules_state() -> None:
         == CHESS_INITIAL_FEN
         == ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
     )
+    assert spec.max_plies == 300
+    assert spec.invalid_response_message == (
+        "Invalid response. Reply with one legal coordinate move or resign."
+    )
     assert spec.first_user_message("white") == (
         "You are White. The game is ready. Submit your first move."
     )
