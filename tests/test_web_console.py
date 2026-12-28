@@ -1435,10 +1435,57 @@ def test_community_page_displays_official_go_benchmark_without_keys(
 ) -> None:
     page.goto(f"{live_server}/community")
     expect(page.get_by_role("heading", name="社区跑分")).to_be_visible()
-    expect(page.get_by_text("go-sxzq3-v1").first).to_be_visible()
-    expect(page.get_by_text("darkboard-blind-go-v1").first).to_be_visible()
-    expect(page.get_by_text("aliyun/deepseek-v4-flash").first).to_be_visible()
-    expect(page.get_by_text("cloud/glm-latest").first).to_be_visible()
+    go_section = page.locator('section[data-rating-version="go-sxzq3-v1"]')
+    expect(go_section).to_be_visible()
+    expect(go_section).to_contain_text("darkboard-blind-go-v1")
+    expect(go_section).to_contain_text("aliyun/deepseek-v4-flash")
+    expect(go_section).to_contain_text("cloud/glm-latest")
+    expect(go_section).to_contain_text("1219.5")
+    expect(go_section).to_contain_text("1780.5")
+
+
+@pytest.mark.browser
+def test_community_go_match_uses_official_benchmark_rules(page: Page, live_server: str) -> None:
+    configure_mock(page, live_server, "Go Ref Flash", "d4\npass", model="aliyun/deepseek-v4-flash")
+    configure_mock(page, live_server, "Go Ref GLM", "q16\npass", model="cloud/glm-latest")
+    configure_mock(page, live_server, "Go Candidate API", "pass\npass", model="private-model")
+    page.goto(live_server)
+    players = page.locator(".player-card").evaluate_all(
+        "cards => Object.fromEntries(cards.map(card => "
+        "[card.querySelector('h3').textContent, card.dataset.playerId]))"
+    )
+    response = page.request.post(
+        f"{live_server}/api/community/matches",
+        data=json.dumps(
+            {
+                "public_rating_version": "go-sxzq3-v1",
+                "candidate_id": players["Go Candidate API"],
+                "reference_player_ids": {
+                    "deepseek-v4.1-flash": players["Go Ref Flash"],
+                    "glm-5.3": players["Go Ref GLM"],
+                },
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status == 202
+    body = response.json()
+    matches = body["matches"]
+    assert len(matches) == 4
+    assert all(match["game_kind"] == "go" for match in matches)
+    for match in matches:
+        detail = None
+        for _ in range(50):
+            response = page.request.get(f"{live_server}/api/matches/{match['id']}")
+            assert response.ok
+            detail = response.json()["match"]
+            if detail["status"] != "running":
+                break
+            page.wait_for_timeout(100)
+        assert detail is not None
+        assert detail["status"] == "completed"
+        assert detail["reason"] == "scoring"
+        assert detail["outcome"] in ("white_win", "black_win")
 
 
 @pytest.mark.browser

@@ -107,6 +107,18 @@ def test_verify_replayed_game_uses_go_scoring_reason_and_max_plies() -> None:
         )
 
 
+def test_community_replay_rejects_go_positional_superko_repetition() -> None:
+    moves = ("c4", "d4", "e4", "c5", "d3", "e5", "pass", "d6", "d5", "d4")
+    with pytest.raises(CommunityError, match="illegal move at ply 10"):
+        verify_replayed_game(
+            "go",
+            moves,
+            outcome="black_win",
+            reason="scoring",
+            plies=len(moves),
+        )
+
+
 def test_freeze_reference_pool_anchors_average_at_1500() -> None:
     version = build_chess_version()
 
