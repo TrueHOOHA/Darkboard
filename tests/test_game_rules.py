@@ -55,6 +55,7 @@ def test_chess_spec_exposes_static_contract_without_rules_state() -> None:
         == ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
     )
     assert spec.max_plies == 300
+    assert (spec.board_rows, spec.board_columns) == (8, 8)
     assert spec.invalid_response_message == (
         "Invalid response. Reply with one legal coordinate move or resign."
     )
@@ -92,6 +93,7 @@ def test_xiangqi_spec_exposes_static_contract_without_rules_state() -> None:
     )
     assert spec.initial_fen == XIANGQI_INITIAL_FEN == INITIAL_FEN
     assert spec.max_plies == 300
+    assert (spec.board_rows, spec.board_columns) == (10, 9)
     assert spec.invalid_response_message == (
         "Invalid response. Reply with one legal coordinate move or resign."
     )
@@ -130,6 +132,7 @@ def test_go_spec_exposes_static_contract_without_rules_state() -> None:
     assert spec.initial_fen == GO_INITIAL_FEN
     assert spec.initial_fen.split() == (["/".join(["." * 19] * 19)] + ["b", "0", "1"])
     assert spec.max_plies == 600
+    assert (spec.board_rows, spec.board_columns) == (19, 19)
     assert spec.invalid_response_message == (
         "Invalid response. Reply with one legal coordinate move, pass, or resign."
     )

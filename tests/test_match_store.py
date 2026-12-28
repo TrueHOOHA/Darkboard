@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,116 @@ def completed_result(
         white_dialogue=(),
         black_dialogue=(),
     )
+
+
+def test_event_store_round_trips_side_to_move_and_board_dimensions(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    try:
+        white, black = make_players(store)
+        match = store.matches.create(
+            pair_id="pair-1",
+            white_id=white.id,
+            black_id=black.id,
+            origin=MatchOrigin.free("go"),
+        )
+        event = MatchEvent(
+            sequence=1,
+            kind="move",
+            actor="white",
+            content="d4",
+            move_uci="d4",
+            fen="test-snapshot",
+            side_to_move="black",
+            board_rows=19,
+            board_columns=19,
+        )
+        store.matches.append_event(match.id, event)
+        assert store.matches.list_events(match.id) == [event]
+        lines = transcript_lines(store, match.id)
+        assert lines[1] == {
+            "sequence": 1,
+            "kind": "move",
+            "actor": "white",
+            "content": "d4",
+            "role": None,
+            "move_uci": "d4",
+            "san": None,
+            "fen": "test-snapshot",
+            "side_to_move": "black",
+            "board_rows": 19,
+            "board_columns": 19,
+        }
+    finally:
+        store.close()
+
+
+def test_store_migration_adds_snapshot_columns_to_legacy_events_table(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    try:
+        white, black = make_players(store)
+        match = store.matches.create(
+            pair_id="pair-1",
+            white_id=white.id,
+            black_id=black.id,
+            origin=MatchOrigin.free(),
+        )
+        store.matches.append_event(
+            match.id,
+            MatchEvent(
+                sequence=1,
+                kind="move",
+                actor="white",
+                content="e2e4",
+                move_uci="e2e4",
+                fen="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                side_to_move="black",
+                board_rows=8,
+                board_columns=8,
+            ),
+        )
+    finally:
+        store.close()
+
+    connection = sqlite3.connect(tmp_path / "var" / "darkboard.db")
+    try:
+        connection.executescript(
+            """
+            ALTER TABLE events RENAME TO events_new;
+            CREATE TABLE events (
+                match_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                content TEXT NOT NULL,
+                role TEXT,
+                move_uci TEXT,
+                san TEXT,
+                fen TEXT,
+                PRIMARY KEY (match_id, sequence),
+                FOREIGN KEY (match_id) REFERENCES matches(id)
+            );
+            INSERT INTO events (
+                match_id, sequence, kind, actor, content, role, move_uci, san, fen
+            )
+            SELECT match_id, sequence, kind, actor, content, role, move_uci, san, fen
+            FROM events_new;
+            DROP TABLE events_new;
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    reopened = make_store(tmp_path)
+    try:
+        events = reopened.matches.list_events(match.id)
+        assert len(events) == 1
+        assert events[0].move_uci == "e2e4"
+        assert events[0].side_to_move is None
+        assert events[0].board_rows is None
+        assert events[0].board_columns is None
+    finally:
+        reopened.close()
 
 
 def test_finish_is_the_only_writer_of_terminal_state_and_summary(tmp_path: Path) -> None:

@@ -81,6 +81,9 @@ class MatchStore:
                 move_uci TEXT,
                 san TEXT,
                 fen TEXT,
+                side_to_move TEXT,
+                board_rows INTEGER,
+                board_columns INTEGER,
                 PRIMARY KEY (match_id, sequence),
                 FOREIGN KEY (match_id) REFERENCES matches(id)
             )
@@ -94,6 +97,15 @@ class MatchStore:
                 ("purpose", f"TEXT NOT NULL DEFAULT '{MatchPurpose.FREE.value}'"),
                 ("batch_id", "TEXT"),
                 ("game_kind", f"TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'"),
+            ),
+        )
+        ensure_columns(
+            connection,
+            "events",
+            (
+                ("side_to_move", "TEXT"),
+                ("board_rows", "INTEGER"),
+                ("board_columns", "INTEGER"),
             ),
         )
 
@@ -171,6 +183,9 @@ class MatchStore:
             move_uci=row["move_uci"],
             san=row["san"],
             fen=row["fen"],
+            side_to_move=row["side_to_move"],
+            board_rows=row["board_rows"],
+            board_columns=row["board_columns"],
         )
 
     def _insert_event_locked(
@@ -184,8 +199,9 @@ class MatchStore:
         connection.execute(
             """
             INSERT INTO events (
-                match_id, sequence, kind, actor, content, role, move_uci, san, fen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                match_id, sequence, kind, actor, content, role, move_uci, san, fen,
+                side_to_move, board_rows, board_columns
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 match_id,
@@ -197,6 +213,9 @@ class MatchStore:
                 event.move_uci,
                 event.san,
                 event.fen,
+                event.side_to_move,
+                event.board_rows,
+                event.board_columns,
             ),
         )
         if event.kind == "move":

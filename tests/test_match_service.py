@@ -37,12 +37,21 @@ async def test_referee_awards_checkmate_win() -> None:
     assert result.outcome is Outcome.BLACK_WIN
     assert result.reason is TerminationReason.CHECKMATE
     assert result.plies == 4
-    assert [event.move_uci for event in result.events if event.kind == "move"] == [
+    move_events = [event for event in result.events if event.kind == "move"]
+    assert [event.move_uci for event in move_events] == [
         "f2f3",
         "e7e5",
         "g2g4",
         "d8h4",
     ]
+    assert [event.side_to_move for event in move_events] == [
+        "black",
+        "white",
+        "black",
+        "white",
+    ]
+    assert all((event.board_rows, event.board_columns) == (8, 8) for event in move_events)
+    assert result.events[-1].side_to_move is None
 
 
 @pytest.mark.anyio
@@ -308,11 +317,21 @@ async def test_xiangqi_referee_awards_checkmate_for_red() -> None:
         "i9i7",
         "h6h9",
     ]
+    assert [event.side_to_move for event in move_events] == [
+        "black",
+        "white",
+        "black",
+        "white",
+        "black",
+        "white",
+        "black",
+    ]
     for event in move_events:
         assert event.san is None
         assert event.fen is not None
         assert len(event.fen.split(" ")) == 6
         assert len(event.fen.split(" ")[0].split("/")) == 10
+        assert (event.board_rows, event.board_columns) == (10, 9)
     assert result.events[-1].content == "completed:checkmate"
 
 
@@ -516,9 +535,11 @@ async def test_go_referee_scores_after_two_consecutive_passes() -> None:
     assert result.plies == 2
     move_events = [event for event in result.events if event.kind == "move"]
     assert [event.move_uci for event in move_events] == ["pass", "pass"]
+    assert [event.side_to_move for event in move_events] == ["black", "white"]
     for event in move_events:
         assert event.san is None
         assert event.fen is not None
+        assert (event.board_rows, event.board_columns) == (19, 19)
         parts = event.fen.split()
         assert len(parts) == 4
         assert len(parts[0].split("/")) == 19

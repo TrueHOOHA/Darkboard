@@ -145,7 +145,7 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 默认运行时数据位于 `var/`，已被 `.gitignore` 排除：
 
 - `var/darkboard.db`：AI 配置、对局、事件、评分版本与评分结果；
-- `var/transcripts/<match-id>.jsonl`：首行为无密钥元数据与双方完整配置快照（含棋种与对应协议版本），随后为逐事件记录，末行为终态结果摘要。中国象棋着法事件以 `move_uci` 保存 ICCS 坐标、`san` 为空、`fen` 保存该着后的中国象棋 FEN 快照；围棋着法事件以 `move_uci` 保存坐标或 `pass`、`san` 为空、`fen` 保存 19 行 `B`/`W`/`.` 局面快照、行棋方 `b`/`w` 与固定计数占位 `0 1`；历史 JSONL 不会为了补字段而重写。
+- `var/transcripts/<match-id>.jsonl`：首行为无密钥元数据与双方完整配置快照（含棋种与对应协议版本），随后为逐事件记录，末行为终态结果摘要。中国象棋着法事件以 `move_uci` 保存 ICCS 坐标、`san` 为空、`fen` 保存该着后的中国象棋 FEN 快照；围棋着法事件以 `move_uci` 保存坐标或 `pass`、`san` 为空、`fen` 保存 19 行 `B`/`W`/`.` 局面快照、行棋方 `b`/`w` 与固定计数占位 `0 1`。新的着法事件还会增量携带 `side_to_move`（下一步行动槽位 `white`/`black`）与棋盘尺寸 `board_rows`/`board_columns`，供 Spectator View 直接渲染；历史 JSONL 不会为了补字段而重写，缺少这些字段时观战页保留 FEN 回退解析。终态 `status` 事件与 `result` 摘要由存储层统一按顺序追加，启动时会补齐写入中断的终态行。
 
 不要在仓库中提交 API 密钥或真实运行数据。
 

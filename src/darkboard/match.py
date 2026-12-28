@@ -49,6 +49,9 @@ class MatchEvent:
     move_uci: str | None = None
     san: str | None = None
     fen: str | None = None
+    side_to_move: str | None = None
+    board_rows: int | None = None
+    board_columns: int | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,9 @@ class MatchService:
         move_uci: str | None = None,
         san: str | None = None,
         fen: str | None = None,
+        side_to_move: str | None = None,
+        board_rows: int | None = None,
+        board_columns: int | None = None,
     ) -> None:
         event = MatchEvent(
             sequence=len(self._events) + 1,
@@ -116,6 +122,9 @@ class MatchService:
             move_uci=move_uci,
             san=san,
             fen=fen,
+            side_to_move=side_to_move,
+            board_rows=board_rows,
+            board_columns=board_columns,
         )
         self._events.append(event)
         if self._on_event is not None:
@@ -203,6 +212,9 @@ class MatchService:
                 move_uci=applied.move_text,
                 san=applied.notation,
                 fen=applied.position,
+                side_to_move=self._rules.to_move,
+                board_rows=self._spec.board_rows,
+                board_columns=self._spec.board_columns,
             )
             adjudication = adjudicate_after_move(self._rules, max_plies=self._max_plies)
             if adjudication is not None:

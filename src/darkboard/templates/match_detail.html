@@ -2,7 +2,7 @@
 {% block title %}盲棋对局 · Darkboard{% endblock %}
 {% block content %}
 {% set spec = game_spec(match.game_kind) %}
-<div id="match-detail" data-match-id="{{ match.id }}" data-match-status="{{ match.status }}" data-game-kind="{{ match.game_kind.value }}" data-first-side="{{ spec.first_side_label }}" data-second-side="{{ spec.second_side_label }}" data-initial-fen="{{ initial_fen }}" data-outcome-white-win="{{ spec.outcome_label('white_win') }}" data-outcome-black-win="{{ spec.outcome_label('black_win') }}" data-outcome-draw="{{ spec.outcome_label('draw') }}">
+<div id="match-detail" data-match-id="{{ match.id }}" data-match-status="{{ match.status }}" data-game-kind="{{ match.game_kind.value }}" data-first-side="{{ spec.first_side_label }}" data-second-side="{{ spec.second_side_label }}" data-initial-fen="{{ initial_fen }}" data-side-to-move="white" data-board-rows="{{ spec.board_rows }}" data-board-columns="{{ spec.board_columns }}" data-outcome-white-win="{{ spec.outcome_label('white_win') }}" data-outcome-black-win="{{ spec.outcome_label('black_win') }}" data-outcome-draw="{{ spec.outcome_label('draw') }}">
   <header class="page-header">
     <div><p class="eyebrow">HUMAN-ONLY SPECTATOR VIEW</p><h1>盲棋对局</h1><p class="page-description"><span class="side-dot side-dot-first"></span>{{ match.white_name }} <span class="versus">VS</span> {{ match.black_name }}<br>{{ spec.label }} · 你看到的是全知棋盘；双方 AI 仍只见各自的文字。</p></div>
     <div class="match-actions"><span id="match-result" class="badge">{{ spec.outcome_label(match.outcome) }}</span><span id="match-status" class="badge">{{ {'running': '进行中', 'completed': '已完成', 'invalid': '无效'}[match.status] }}</span><a class="secondary-button download-button" href="/matches/{{ match.id }}/transcript">下载 JSONL</a></div>

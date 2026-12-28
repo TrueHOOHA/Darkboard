@@ -5,6 +5,9 @@ if (detail) {
   const firstSideLabel = detail.dataset.firstSide;
   const secondSideLabel = detail.dataset.secondSide;
   const initialFen = detail.dataset.initialFen;
+  const initialSideToMove = detail.dataset.sideToMove || "white";
+  const boardRows = Number(detail.dataset.boardRows) || 0;
+  const boardColumns = Number(detail.dataset.boardColumns) || 0;
   const outcomeLabels = {
     white_win: detail.dataset.outcomeWhiteWin,
     black_win: detail.dataset.outcomeBlackWin,
@@ -26,8 +29,8 @@ if (detail) {
   };
   const chessPieces = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙", k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
   const xiangqiPieces = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵", k: "将", a: "士", b: "象", n: "马", r: "车", c: "炮", p: "卒" };
-  const goColumns = "abcdefghjklmnopqrst";
-  const goSize = 19;
+  const goSize = boardColumns || 19;
+  const goColumns = "abcdefghjklmnopqrst".slice(0, goSize);
   const goStarPoints = [3, 9, 15];
   let matchStatus = detail.dataset.matchStatus || "running";
   let events = [];
@@ -87,9 +90,11 @@ if (detail) {
   };
 
   const renderChessBoard = (fen) => {
-    const squares = parseFenSquares(fen, 8);
-    const ranks = flipped ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1];
-    const files = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+    const rows = boardRows || 8;
+    const columns = boardColumns || 8;
+    const squares = parseFenSquares(fen, rows);
+    const ranks = Array.from({ length: rows }, (_, index) => (flipped ? index + 1 : rows - index));
+    const files = Array.from({ length: columns }, (_, index) => (flipped ? columns - 1 - index : index));
     ranks.forEach((rank, rowIndex) => files.forEach((file, fileIndex) => {
       const name = `${String.fromCharCode(97 + file)}${rank}`;
       const piece = squares.get(name);
@@ -106,34 +111,43 @@ if (detail) {
     }));
   };
 
+  const xiangqiRows = () => boardRows || 10;
+  const xiangqiColumns = () => boardColumns || 9;
+
   const createXiangqiLines = () => {
-    const svg = createBoardSvg("xiangqi-lines", "0 0 9 10");
-    for (let row = 0; row < 10; row += 1) appendSvgLine(svg, 0.5, row + 0.5, 8.5, row + 0.5);
-    for (let file = 0; file < 9; file += 1) {
-      if (file === 0 || file === 8) {
-        appendSvgLine(svg, file + 0.5, 0.5, file + 0.5, 9.5);
+    const rows = xiangqiRows();
+    const columns = xiangqiColumns();
+    const svg = createBoardSvg("xiangqi-lines", `0 0 ${columns} ${rows}`);
+    for (let row = 0; row < rows; row += 1) {
+      appendSvgLine(svg, 0.5, row + 0.5, columns - 0.5, row + 0.5);
+    }
+    for (let file = 0; file < columns; file += 1) {
+      if (file === 0 || file === columns - 1) {
+        appendSvgLine(svg, file + 0.5, 0.5, file + 0.5, rows - 0.5);
       } else {
-        appendSvgLine(svg, file + 0.5, 0.5, file + 0.5, 4.5);
-        appendSvgLine(svg, file + 0.5, 5.5, file + 0.5, 9.5);
+        appendSvgLine(svg, file + 0.5, 0.5, file + 0.5, rows / 2 - 0.5);
+        appendSvgLine(svg, file + 0.5, rows / 2 + 0.5, file + 0.5, rows - 0.5);
       }
     }
     appendSvgLine(svg, 3.5, 0.5, 5.5, 2.5);
     appendSvgLine(svg, 5.5, 0.5, 3.5, 2.5);
-    appendSvgLine(svg, 3.5, 7.5, 5.5, 9.5);
-    appendSvgLine(svg, 5.5, 7.5, 3.5, 9.5);
+    appendSvgLine(svg, 3.5, rows - 2.5, 5.5, rows - 0.5);
+    appendSvgLine(svg, 5.5, rows - 2.5, 3.5, rows - 0.5);
     return svg;
   };
 
   const renderXiangqiBoard = (fen) => {
-    const squares = parseFenSquares(fen, 9);
+    const rows = xiangqiRows();
+    const columns = xiangqiColumns();
+    const squares = parseFenSquares(fen, rows - 1);
     boardElement.append(createXiangqiLines());
     const river = document.createElement("span");
     river.className = "river-label";
     river.setAttribute("aria-hidden", "true");
     river.textContent = "楚河 · 汉界";
     boardElement.append(river);
-    const ranks = flipped ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : [9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
-    const files = flipped ? [8, 7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    const ranks = Array.from({ length: rows }, (_, index) => (flipped ? index : rows - 1 - index));
+    const files = Array.from({ length: columns }, (_, index) => (flipped ? columns - 1 - index : index));
     ranks.forEach((rank) => files.forEach((file) => {
       const name = `${String.fromCharCode(97 + file)}${rank}`;
       const piece = squares.get(name);
@@ -240,19 +254,19 @@ if (detail) {
     chess: {
       boardClass: null,
       usesRulers: false,
-      firstTurnToken: "w",
+      legacyFirstTurnToken: "w",
       draw: renderChessBoard,
     },
     xiangqi: {
       boardClass: "xiangqi-board",
       usesRulers: true,
-      firstTurnToken: "w",
+      legacyFirstTurnToken: "w",
       draw: renderXiangqiBoard,
     },
     go: {
       boardClass: "go-board",
       usesRulers: true,
-      firstTurnToken: "b",
+      legacyFirstTurnToken: "b",
       draw: renderGoBoard,
     },
   };
@@ -300,6 +314,18 @@ if (detail) {
     });
   };
 
+  const legacySideToMove = () => {
+    const turnToken = currentFen().split(" ")[1];
+    return turnToken === renderer.legacyFirstTurnToken ? "white" : "black";
+  };
+
+  const sideToMoveAt = () => {
+    if (current < 0) return initialSideToMove;
+    const move = moves[current];
+    if (move.side_to_move) return move.side_to_move;
+    return legacySideToMove();
+  };
+
   const renderTurn = () => {
     const atLatestPosition = current >= moves.length - 1;
     if (matchStatus !== "running" && atLatestPosition) {
@@ -307,9 +333,8 @@ if (detail) {
       turnIndicator.dataset.turn = "ended";
       return;
     }
-    const turnToken = currentFen().split(" ")[1];
-    const firstToMove = turnToken === renderer.firstTurnToken;
-    const side = firstToMove ? "white" : "black";
+    const side = sideToMoveAt();
+    const firstToMove = side === "white";
     turnIndicator.textContent = firstToMove ? `${firstSideLabel}行动` : `${secondSideLabel}行动`;
     turnIndicator.dataset.turn = side;
   };

@@ -399,6 +399,15 @@ def test_console_transcript_download_carries_metadata_and_terminal_result(
     body = response.json()
     assert body["metadata"] == metadata
     assert body["match"]["game_kind"] == "chess"
+    move_events = [event for event in body["events"] if event["kind"] == "move"]
+    assert len(move_events) == 4
+    assert [event["side_to_move"] for event in move_events] == [
+        "black",
+        "white",
+        "black",
+        "white",
+    ]
+    assert all((event["board_rows"], event["board_columns"]) == (8, 8) for event in move_events)
     assert "api_key" not in json.dumps(body).lower()
 
     stream = page.request.get(f"{live_server}/api/matches/{match_id}/stream", timeout=5000)

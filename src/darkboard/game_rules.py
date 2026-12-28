@@ -95,6 +95,8 @@ class GameKindSpec:
     rules_factory: Callable[[], GameRules]
     max_plies: int
     invalid_response_message: str
+    board_rows: int
+    board_columns: int
 
     def side_label(self, actor: str) -> str:
         if actor == "white":
@@ -208,6 +210,8 @@ CHESS_SPEC = GameKindSpec(
     rules_factory=ChessRules,
     max_plies=300,
     invalid_response_message=_DEFAULT_INVALID_RESPONSE_MESSAGE,
+    board_rows=8,
+    board_columns=8,
 )
 
 XIANGQI_SPEC = GameKindSpec(
@@ -225,6 +229,8 @@ XIANGQI_SPEC = GameKindSpec(
     rules_factory=_create_xiangqi_rules,
     max_plies=300,
     invalid_response_message=_DEFAULT_INVALID_RESPONSE_MESSAGE,
+    board_rows=10,
+    board_columns=9,
 )
 
 GO_SPEC = GameKindSpec(
@@ -242,6 +248,8 @@ GO_SPEC = GameKindSpec(
     rules_factory=_create_go_rules,
     max_plies=600,
     invalid_response_message=_GO_INVALID_RESPONSE_MESSAGE,
+    board_rows=19,
+    board_columns=19,
 )
 
 GAME_SPECS: dict[GameKind, GameKindSpec] = {
