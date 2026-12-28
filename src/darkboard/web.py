@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
@@ -22,12 +22,12 @@ from darkboard.community import (
 )
 from darkboard.domain import GameKind
 from darkboard.game_rules import GAME_SPECS, game_spec
+from darkboard.leaderboard_view import LeaderboardData, build_leaderboard_view
 from darkboard.openai_player import DEFAULT_MAX_TOKENS
 from darkboard.runner import MatchRunner
 from darkboard.storage.records import (
     MatchOrigin,
     PlayerRecord,
-    RatingVersionRecord,
     public_match,
     public_player,
 )
@@ -167,113 +167,55 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse)
     async def leaderboard(request: Request) -> HTMLResponse:
-        players = store.players.list_all()
-        versions = [
+        players = tuple(store.players.list_all())
+        all_versions = tuple(store.ratings.list_versions())
+        versions = tuple(
             version
-            for version in store.ratings.list_versions()
+            for version in all_versions
             if not version.name.startswith(COMMUNITY_VERSION_PREFIX)
-        ]
-        versions_by_kind = {
-            kind: [version for version in versions if version.game_kind is kind]
-            for kind in MATRIX_GAME_KINDS
-        }
-
-        def selected_version(kind: GameKind) -> RatingVersionRecord | None:
-            requested_id = request.query_params.get(f"{kind.value}_version")
-            if kind is GameKind.CHESS and requested_id is None:
-                requested_id = request.query_params.get("version")
-            if requested_id:
-                candidate = store.ratings.get_version(requested_id)
-                if candidate is not None and candidate.game_kind is kind:
-                    return candidate
-            options = versions_by_kind[kind]
-            return options[0] if options else None
-
-        columns: list[dict[str, Any]] = []
-        for kind in MATRIX_GAME_KINDS:
-            spec = game_spec(kind)
-            version = selected_version(kind)
-            entries_list = store.ratings.leaderboard(version.id) if version is not None else []
-            columns.append(
-                {
-                    "kind": kind,
-                    "label": spec.label,
-                    "version": version,
-                    "versions": versions_by_kind[kind],
-                    "entries": {entry.player_id: entry for entry in entries_list},
-                    "effective_games": (
-                        store.matches.effective_match_count(version.id)
-                        if version is not None
-                        else 0
-                    ),
-                    "calibrating": version is not None and version.status == "calibrating",
-                    "ready": version is not None and version.status == "ready",
-                    "param": f"{kind.value}_version",
-                    "compact_kind": kind.value,
-                }
-            )
-
-        evaluation_versions: list[dict[str, Any]] = []
-        for version in versions:
-            if version.status != "ready":
-                continue
-            references = store.ratings.reference_rating_map(version.id)
-            if not references:
-                continue
-            member_ids = {member.id for member in store.ratings.reference_members(version.id)}
-            evaluation_versions.append(
-                {
-                    "id": version.id,
-                    "label": f"{game_spec(version.game_kind).label} · {version.name}",
-                    "candidates": [
-                        {"id": player.id, "name": player.name}
-                        for player in players
-                        if player.id not in member_ids
-                    ],
-                }
-            )
-
-        sort_param = request.query_params.get("sort", "name")
-        sort_values = {"name", *(kind.value for kind in MATRIX_GAME_KINDS)}
-        sort = sort_param if sort_param in sort_values else "name"
-        sort_column = next((column for column in columns if column["compact_kind"] == sort), None)
-
-        def row_sort_key(player: PlayerRecord) -> tuple[int, float, str, str]:
-            if sort_column is None:
-                return (0, 0.0, player.name.casefold(), player.id)
-            entry = sort_column["entries"].get(player.id)
-            rating = entry.rating if entry is not None else None
-            return (
-                1 if rating is None else 0,
-                -(rating if rating is not None else 0.0),
-                player.name.casefold(),
-                player.id,
-            )
-
-        rows = []
-        for player in sorted(players, key=row_sort_key):
-            cells = [
-                {
-                    "column": column,
-                    "entry": column["entries"].get(player.id),
-                }
-                for column in columns
-            ]
-            rows.append({"player": player, "cells": cells})
-
+        )
+        view = build_leaderboard_view(
+            LeaderboardData(
+                players=players,
+                versions=versions,
+                version_lookup={version.id: version for version in all_versions},
+                entries_by_version={
+                    version.id: tuple(store.ratings.leaderboard(version.id))
+                    for version in all_versions
+                },
+                effective_counts={
+                    version.id: store.matches.effective_match_count(version.id)
+                    for version in all_versions
+                },
+                reference_ratings={
+                    version.id: store.ratings.reference_rating_map(version.id)
+                    for version in versions
+                    if version.status == "ready"
+                },
+                reference_member_ids={
+                    version.id: frozenset(
+                        member.id for member in store.ratings.reference_members(version.id)
+                    )
+                    for version in versions
+                    if version.status == "ready"
+                },
+            ),
+            query_params=dict(request.query_params),
+            game_kinds=MATRIX_GAME_KINDS,
+        )
         return TEMPLATES.TemplateResponse(
             request=request,
             name="index.html",
             context={
                 "active": "leaderboard",
-                "players": players,
-                "game_kinds": MATRIX_GAME_KINDS,
-                "columns": columns,
-                "rows": rows,
-                "evaluation_versions": evaluation_versions,
+                "players": view.players,
+                "game_kinds": view.game_kinds,
+                "columns": view.columns,
+                "rows": view.rows,
+                "evaluation_versions": view.evaluation_versions,
                 "rating_pending": store.ratings.has_pending_work(),
                 "configured_key_ids": set(api_keys),
-                "sort": sort,
+                "sort": view.sort,
             },
         )
 
