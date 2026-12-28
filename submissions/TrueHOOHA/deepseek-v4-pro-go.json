@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "display_name": "DeepSeek V4 Pro",
+  "github_username": "TrueHOOHA",
+  "model_label": "DeepSeek V4 Pro (Go)",
+  "game_kind": "go",
+  "public_rating_version": "go-sxzq3-v1",
+  "protocol_version": "darkboard-blind-go-v1",
+  "games": [
+    {
+      "pair_id": "0b98867a292947ae8431a0fd28d41b98",
+      "candidate_side": "black",
+      "reference_id": "glm-5.3",
+      "outcome": "white_win",
+      "reason": "refusal",
+      "plies": 5,
+      "moves": [
+        "q16",
+        "d4",
+        "q4",
+        "d16",
+        "q10"
+      ],
+      "fingerprint": "016cabcda2825f292b74e0085e9df5c78090e03080538eedd1eb9a1b847af6ca"
+    },
+    {
+      "pair_id": "0b98867a292947ae8431a0fd28d41b98",
+      "candidate_side": "white",
+      "reference_id": "glm-5.3",
+      "outcome": "black_win",
+      "reason": "refusal",
+      "plies": 4,
+      "moves": [
+        "q16",
+        "d4",
+        "q4",
+        "d16"
+      ],
+      "fingerprint": "31dcae0da41bfc9175fc46b0db6ba5b0e2cabb60c842d259f0dd8606c43caa56"
+    },
+    {
+      "pair_id": "cfac2cca5e5a47f898377398dddaae63",
+      "candidate_side": "black",
+      "reference_id": "deepseek-v4.1-flash",
+      "outcome": "white_win",
+      "reason": "refusal",
+      "plies": 5,
+      "moves": [
+        "q16",
+        "d4",
+        "q4",
+        "d16",
+        "f3"
+      ],
+      "fingerprint": "847b0d2cdbeb81f0b3cbfe631a5b4594716a1702e2f88e0b87c2903035fd1d08"
+    },
+    {
+      "pair_id": "cfac2cca5e5a47f898377398dddaae63",
+      "candidate_side": "white",
+      "reference_id": "deepseek-v4.1-flash",
+      "outcome": "black_win",
+      "reason": "refusal",
+      "plies": 4,
+      "moves": [
+        "q16",
+        "d4",
+        "d16",
+        "q4"
+      ],
+      "fingerprint": "ae13fa92da96e6d8b7906e6e94d9d874e9d7bfd854b9dfe984ad71f8be0ae2a9"
+    }
+  ]
+}

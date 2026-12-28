@@ -227,6 +227,61 @@ def test_repository_example_submission_validates_and_shows_on_generated_site(tmp
         assert field not in html
 
 
+def test_repository_go_example_submission_validates_and_shows_on_generated_site(
+    tmp_path,
+) -> None:
+    repo = Path(__file__).resolve().parents[1]
+    relative = "submissions/TrueHOOHA/deepseek-v4-pro-go.json"
+    raw = (repo / relative).read_text(encoding="utf-8")
+    payload = json.loads(raw)
+
+    assert payload["game_kind"] == "go"
+    assert payload["public_rating_version"] == "go-sxzq3-v1"
+    assert payload["model_label"] == "DeepSeek V4 Pro (Go)"
+    for field in ("base_url", "api_key", "provider", "temperature", "max_tokens", "script"):
+        assert field not in raw
+
+    changed = tmp_path / "changed.txt"
+    changed.write_text(relative + "\n", encoding="utf-8")
+    result = run_cli(
+        "validate",
+        "--repo-root",
+        str(repo),
+        "--author",
+        "TrueHOOHA",
+        "--changed-files",
+        str(changed),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "validated TrueHOOHA/deepseek-v4-pro-go" in result.stdout
+    assert f"effective_games={len(payload['games'])}" in result.stdout
+
+    output = tmp_path / "site"
+    result = run_cli("build-site", "--repo-root", str(repo), "--output", str(output))
+    assert result.returncode == 0, result.stderr
+    data = json.loads((output / "leaderboard.json").read_text(encoding="utf-8"))
+    go = next(kind for kind in data["game_kinds"] if kind["kind"] == "go")
+    version = next(item for item in go["versions"] if item["id"] == "go-sxzq3-v1")
+    row = next(
+        item
+        for item in version["candidates"]
+        if item["candidate_id"] == "TrueHOOHA/deepseek-v4-pro-go"
+    )
+    assert row["owner"] == "TrueHOOHA"
+    assert row["model_label"] == "DeepSeek V4 Pro (Go)"
+    assert row["effective_games"] == len(payload["games"])
+    assert row["rating"] is not None
+    assert row["ci_low"] is not None and row["ci_high"] is not None
+
+    html = (output / "index.html").read_text(encoding="utf-8")
+    assert "DeepSeek V4 Pro (Go)" in html
+    assert "TrueHOOHA" in html
+    assert "go-sxzq3-v1" in html
+    assert "围棋" in html
+    for field in ("base_url", "api_key", "provider", "temperature", "max_tokens", "script"):
+        assert field not in html
+
+
 def test_github_workflows_call_the_shared_community_entry_point() -> None:
     workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
     pr_workflow = (workflows / "community-pr.yml").read_text(encoding="utf-8")

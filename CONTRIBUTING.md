@@ -7,7 +7,7 @@ Darkboard 的 **Community Leaderboard** 由公开仓库的 Pull Request 汇总�
 ## 贡献流程
 
 1. 按 [README](README.md) 安装并启动本地 Darkboard Web Console（`.venv/Scripts/python -m darkboard` 或 `.venv/bin/python -m darkboard`）。
-2. 在“社区跑分”页面查看已发布的 **Public Rating Version** 与 **Public Reference Pool** 配置。每个参考 AI Player 的模型、量化、`temperature=0`、`max_tokens=2048` 都是公开锁定的。
+2. 在“社区跑分”页面查看已发布的 **Public Rating Version** 与 **Public Reference Pool** 配置。每个参考 AI Player 的模型、量化、`temperature=0`、`max_tokens=2048` 都是公开锁定的。当前公开基准包括 `chess-sxzq3-v1`、`xiangqi-sxzq3-v1` 与 `go-sxzq3-v1`；其中 `go-sxzq3-v1` 的参考配置为 `aliyun/deepseek-v4-flash`（DeepSeek V4.1 Flash）与 `cloud/glm-latest`（GLM 5.3），`quantization=unspecified`、`temperature=0`、`max_tokens=2048`。
 3. 在“配置 AI”中用自己的 OpenAI 兼容端点和 API 密钥创建：
    - 每个参考 AI Player 对应的本地 AI Player：模型与生成参数必须和页面展示的公开参考配置一致；
    - 一个候选 AI Player：模型与端点由你自行决定，配置只留在本地。
@@ -21,10 +21,10 @@ Darkboard 的 **Community Leaderboard** 由公开仓库的 Pull Request 汇总�
 
 ## 示例提交
 
-仓库内提供了一份由上述流程导出的示例提交：[`submissions/TrueHOOHA/deepseek-v4-pro.json`](submissions/TrueHOOHA/deepseek-v4-pro.json)，基于正式公共基准 `chess-sxzq3-v1`，包含对两个公开参考模型各一组 Paired Match（共 4 盘合法对局）。可在本地用与 CI 相同的入口验证完整链路：
+仓库内提供了两份由上述流程导出的示例提交：国际象棋 [`submissions/TrueHOOHA/deepseek-v4-pro.json`](submissions/TrueHOOHA/deepseek-v4-pro.json)（`chess-sxzq3-v1`）与围棋 [`submissions/TrueHOOHA/deepseek-v4-pro-go.json`](submissions/TrueHOOHA/deepseek-v4-pro-go.json)（`go-sxzq3-v1`），各包含对两个公开参考模型各一组 Paired Match（共 4 盘合法对局）。可在本地用与 CI 相同的入口验证完整链路：
 
 ```bash
-printf 'submissions/TrueHOOHA/deepseek-v4-pro.json\n' > changed-files.txt
+printf 'submissions/TrueHOOHA/deepseek-v4-pro-go.json\n' > changed-files.txt
 python -m darkboard.community_ci validate \
   --repo-root . \
   --author TrueHOOHA \
@@ -57,7 +57,7 @@ python -m darkboard.community_ci build-site --repo-root . --output site
 
 - 提交文件只能位于 `submissions/<github-username>/<model-slug>.json`，且只能修改 PR 作者自己用户名目录下的文件；
 - 严格白名单 schema，未知字段或任何禁止字段都会导致校验失败，错误信息不回显敏感值；
-- 着法会按对应 **Game Kind** 的规则逐步重放，结果、终止原因与着数必须一致；
+- 着法会按对应 **Game Kind** 的规则逐步重放，结果、终止原因与着数必须一致；围棋支持标准坐标与 `pass`，并按 Area Scoring 数子终局（`scoring`）、位置超级劫与 600 着上限校验；
 - 每个参考 AI Player 必须至少覆盖一组 **Paired Match**；
 - 重复对局按现有 **Duplicate Match** 语义只计一次，并在结果中报告重复数；
 - 候选 Elo 与 95% 置信区间使用仓库评分引擎和冻结参考分统一重算；
