@@ -181,9 +181,11 @@ async def test_referee_streams_the_complete_public_event_log() -> None:
 
     result = await service.run()
 
-    assert tuple(observed) == result.events
+    assert tuple(observed) == result.events[:-1]
     assert [event.role for event in observed[:2]] == ["system", "system"]
-    assert observed[-1].kind == "status"
+    assert result.events[-1].kind == "status"
+    assert result.terminal_event == result.events[-1]
+    assert all(event.kind != "status" for event in observed)
 
 
 @pytest.mark.anyio

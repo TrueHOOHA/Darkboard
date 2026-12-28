@@ -61,6 +61,12 @@ class MatchResult:
     white_dialogue: tuple[Message, ...]
     black_dialogue: tuple[Message, ...]
 
+    @property
+    def terminal_event(self) -> MatchEvent | None:
+        if self.events and self.events[-1].kind == "status":
+            return self.events[-1]
+        return None
+
 
 class MatchService:
     def __init__(
@@ -121,7 +127,14 @@ class MatchService:
         reason: TerminationReason,
         status: MatchStatus = MatchStatus.COMPLETED,
     ) -> MatchResult:
-        self._record("status", "referee", f"{status.value}:{reason.value}")
+        self._events.append(
+            MatchEvent(
+                sequence=len(self._events) + 1,
+                kind="status",
+                actor="referee",
+                content=f"{status.value}:{reason.value}",
+            )
+        )
         return MatchResult(
             status=status,
             outcome=outcome,

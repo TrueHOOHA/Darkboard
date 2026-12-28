@@ -174,7 +174,12 @@ class MatchStore:
         )
 
     def _insert_event_locked(
-        self, connection: sqlite3.Connection, match_id: str, event: MatchEvent
+        self,
+        connection: sqlite3.Connection,
+        match_id: str,
+        event: MatchEvent,
+        *,
+        append_transcript: bool = True,
     ) -> None:
         connection.execute(
             """
@@ -206,7 +211,8 @@ class MatchStore:
                 (match_id, match_id),
             )
         self._ensure_transcript_header_locked(connection, match_id)
-        self._transcripts.append(match_id, asdict(event))
+        if append_transcript:
+            self._transcripts.append(match_id, asdict(event))
 
     @staticmethod
     def _result_summary(
@@ -318,6 +324,8 @@ class MatchStore:
             return self._select_matches_locked(connection, order_by=_MATCH_ORDER_DESC)
 
     def append_event(self, match_id: str, event: MatchEvent) -> None:
+        if event.kind == "status":
+            raise ValueError("terminal status events are written by finish or invalidate")
         with self._database.transaction() as connection:
             self._insert_event_locked(connection, match_id, event)
 
@@ -328,12 +336,55 @@ class MatchStore:
             ).fetchall()
         return [self._event_from_row(row) for row in rows]
 
-    def finish(self, match_id: str, result: MatchResult, fingerprint: str) -> None:
+    def _terminal_status_event_locked(
+        self, connection: sqlite3.Connection, match_id: str, content: str
+    ) -> MatchEvent:
+        status_row = connection.execute(
+            """
+            SELECT * FROM events
+            WHERE match_id = ? AND kind = 'status'
+            ORDER BY sequence DESC LIMIT 1
+            """,
+            (match_id,),
+        ).fetchone()
+        if status_row is not None:
+            existing = self._event_from_row(status_row)
+            if existing.content == content:
+                return existing
+        next_row = connection.execute(
+            "SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM events WHERE match_id = ?",
+            (match_id,),
+        ).fetchone()
+        sequence = int(next_row["next"]) if next_row is not None else 1
+        event = MatchEvent(
+            sequence=sequence,
+            kind="status",
+            actor="referee",
+            content=content,
+        )
+        self._insert_event_locked(connection, match_id, event, append_transcript=False)
+        return event
+
+    def _record_summary(self, match: MatchRecord) -> dict[str, Any]:
+        return self._result_summary(
+            status=match.status,
+            outcome=match.outcome,
+            reason=match.reason or "",
+            plies=match.plies,
+            fingerprint=match.fingerprint,
+            duplicate_of=match.duplicate_of,
+        )
+
+    def finish(self, match_id: str, result: MatchResult, fingerprint: str) -> MatchEvent | None:
         with self._database.transaction() as connection:
             match = self._require_match_locked(connection, match_id)
             if match.status != "running":
-                return
+                return None
             outcome = result.outcome.value if result.outcome is not None else None
+            content = f"{result.status.value}:{result.reason.value}"
+            if result.terminal_event is not None:
+                content = result.terminal_event.content
+            event = self._terminal_status_event_locked(connection, match_id, content)
             connection.execute(
                 """
                 UPDATE matches
@@ -357,47 +408,28 @@ class MatchStore:
                     connection, match_id, match, fingerprint
                 )
             self._ensure_transcript_header_locked(connection, match_id)
-            self._transcripts.append(
-                match_id,
-                self._result_summary(
-                    status=result.status.value,
-                    outcome=outcome,
-                    reason=result.reason.value,
-                    plies=result.plies,
-                    fingerprint=fingerprint,
-                    duplicate_of=duplicate_of,
-                ),
+            summary = self._result_summary(
+                status=result.status.value,
+                outcome=outcome,
+                reason=result.reason.value,
+                plies=result.plies,
+                fingerprint=fingerprint,
+                duplicate_of=duplicate_of,
             )
+        self._transcripts.ensure_terminal(match_id, asdict(event), summary)
+        return event
 
     def _invalidate_running_match_locked(
         self, connection: sqlite3.Connection, match_id: str
-    ) -> MatchEvent | None:
+    ) -> tuple[MatchEvent, dict[str, Any]] | None:
         match = self._match_locked(connection, match_id)
         if match is None or match.status != "running":
             return None
-        status_row = connection.execute(
-            """
-            SELECT * FROM events
-            WHERE match_id = ? AND kind = 'status'
-            ORDER BY sequence DESC LIMIT 1
-            """,
-            (match_id,),
-        ).fetchone()
-        if status_row is not None:
-            event = self._event_from_row(status_row)
-        else:
-            next_row = connection.execute(
-                "SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM events WHERE match_id = ?",
-                (match_id,),
-            ).fetchone()
-            sequence = int(next_row["next"]) if next_row is not None else 1
-            event = MatchEvent(
-                sequence=sequence,
-                kind="status",
-                actor="referee",
-                content=f"invalid:{TerminationReason.INFRASTRUCTURE.value}",
-            )
-            self._insert_event_locked(connection, match_id, event)
+        event = self._terminal_status_event_locked(
+            connection,
+            match_id,
+            f"invalid:{TerminationReason.INFRASTRUCTURE.value}",
+        )
         connection.execute(
             """
             UPDATE matches
@@ -408,34 +440,70 @@ class MatchStore:
             (datetime.now(UTC).isoformat(), match_id),
         )
         self._ensure_transcript_header_locked(connection, match_id)
-        self._transcripts.append(
-            match_id,
-            self._result_summary(
-                status=MatchStatus.INVALID.value,
-                outcome=None,
-                reason=TerminationReason.INFRASTRUCTURE.value,
-                plies=match.plies,
-                fingerprint=match.fingerprint,
-                duplicate_of=None,
-            ),
+        summary = self._result_summary(
+            status=MatchStatus.INVALID.value,
+            outcome=None,
+            reason=TerminationReason.INFRASTRUCTURE.value,
+            plies=match.plies,
+            fingerprint=match.fingerprint,
+            duplicate_of=None,
         )
-        return event
+        return event, summary
 
     def invalidate(self, match_id: str) -> MatchEvent | None:
         with self._database.transaction() as connection:
-            return self._invalidate_running_match_locked(connection, match_id)
+            pending = self._invalidate_running_match_locked(connection, match_id)
+        if pending is None:
+            return None
+        event, summary = pending
+        self._transcripts.ensure_terminal(match_id, asdict(event), summary)
+        return event
 
     def invalidate_interrupted(self) -> list[MatchEvent]:
         events: list[MatchEvent] = []
+        pending: list[tuple[str, MatchEvent, dict[str, Any]]] = []
         with self._database.transaction() as connection:
             rows = connection.execute(
                 "SELECT id FROM matches WHERE status = 'running' ORDER BY created_at, id"
             ).fetchall()
             for row in rows:
-                event = self._invalidate_running_match_locked(connection, row["id"])
-                if event is not None:
+                result = self._invalidate_running_match_locked(connection, row["id"])
+                if result is not None:
+                    event, summary = result
                     events.append(event)
+                    pending.append((row["id"], event, summary))
+        for match_id, event, summary in pending:
+            self._transcripts.ensure_terminal(match_id, asdict(event), summary)
         return events
+
+    def recover_terminal_transcripts(self) -> int:
+        """Repair committed terminal matches whose JSONL terminal lines are missing."""
+        with self._database.read() as connection:
+            matches = self._select_matches_locked(
+                connection,
+                where="m.status != 'running'",
+            )
+            pending: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+            for match in matches:
+                if self._transcripts.existing_file(match.id) is None:
+                    continue
+                status_row = connection.execute(
+                    """
+                    SELECT * FROM events
+                    WHERE match_id = ? AND kind = 'status'
+                    ORDER BY sequence DESC LIMIT 1
+                    """,
+                    (match.id,),
+                ).fetchone()
+                if status_row is None:
+                    continue
+                event = self._event_from_row(status_row)
+                pending.append((match.id, asdict(event), self._record_summary(match)))
+        repaired = 0
+        for match_id, status_payload, summary in pending:
+            if self._transcripts.ensure_terminal(match_id, status_payload, summary):
+                repaired += 1
+        return repaired
 
     def for_version(self, version_id: str, purpose: MatchPurpose | str) -> list[MatchRecord]:
         resolved_purpose = MatchPurpose.parse(purpose)

@@ -161,19 +161,15 @@ class MatchRunner:
 
     def recover_interrupted(self) -> None:
         self._store.matches.invalidate_interrupted()
+        self._store.matches.recover_terminal_transcripts()
         self._lifecycle.recover_pending()
 
     async def _run(self, record: MatchRecord) -> None:
         players: list[AIPlayer] = []
-        final_event: MatchEvent | None = None
 
         def on_event(event: MatchEvent) -> None:
-            nonlocal final_event
             self._store.matches.append_event(record.id, event)
-            if event.kind == "status":
-                final_event = event
-            else:
-                self._publish(record.id, event)
+            self._publish(record.id, event)
 
         try:
             white = self._build_player(self._require_player(record.white_id))
@@ -185,9 +181,11 @@ class MatchRunner:
                 game_kind=record.game_kind,
                 on_event=on_event,
             ).run()
-            self._store.matches.finish(record.id, result, self._fingerprint(result.events))
-            if final_event is not None:
-                self._publish(record.id, final_event)
+            terminal = self._store.matches.finish(
+                record.id, result, self._fingerprint(result.events)
+            )
+            if terminal is not None:
+                self._publish(record.id, terminal)
         except asyncio.CancelledError:
             event = self._store.matches.invalidate(record.id)
             if event is not None:

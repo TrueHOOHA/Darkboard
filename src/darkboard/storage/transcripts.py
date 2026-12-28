@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,48 @@ class TranscriptLog:
         path.write_text(json.dumps(metadata(), ensure_ascii=False) + "\n", encoding="utf-8")
 
     def append(self, match_id: str, payload: Mapping[str, Any]) -> None:
+        self.append_many(match_id, [payload])
+
+    def append_many(self, match_id: str, payloads: Sequence[Mapping[str, Any]]) -> None:
+        if not payloads:
+            return
         path = self.path(match_id)
         with path.open("a", encoding="utf-8") as transcript:
-            transcript.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            for payload in payloads:
+                transcript.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+    def terminal_kinds(self, match_id: str) -> set[str]:
+        path = self.path(match_id)
+        if not path.exists():
+            return set()
+        kinds: set[str] = set()
+        with path.open(encoding="utf-8") as transcript:
+            for line in transcript:
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(payload, Mapping) and isinstance(payload.get("kind"), str):
+                    kinds.add(payload["kind"])
+        return kinds
+
+    def ensure_terminal(
+        self,
+        match_id: str,
+        status_event: Mapping[str, Any],
+        result_summary: Mapping[str, Any],
+    ) -> bool:
+        """Append missing terminal lines in status-then-result order.
+
+        Existing result lines are treated as immutable historical records; the
+        method never rewrites or appends after a result line.
+        """
+        kinds = self.terminal_kinds(match_id)
+        if "result" in kinds:
+            return False
+        payloads: list[Mapping[str, Any]] = []
+        if "status" not in kinds:
+            payloads.append(status_event)
+        payloads.append(result_summary)
+        self.append_many(match_id, payloads)
+        return True
