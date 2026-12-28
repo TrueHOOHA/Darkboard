@@ -5,6 +5,12 @@ if (detail) {
   const firstSideLabel = detail.dataset.firstSide;
   const secondSideLabel = detail.dataset.secondSide;
   const initialFen = detail.dataset.initialFen;
+  const outcomeLabels = {
+    white_win: detail.dataset.outcomeWhiteWin,
+    black_win: detail.dataset.outcomeBlackWin,
+    draw: detail.dataset.outcomeDraw,
+  };
+  const resultBadge = document.querySelector("#match-result");
   const boardElement = document.querySelector("#chessboard");
   const turnIndicator = document.querySelector("#turn-indicator");
   const moveList = document.querySelector("#move-list");
@@ -319,6 +325,10 @@ if (detail) {
     setEvents(body.events);
     const status = { running: "进行中", completed: "已完成", invalid: "无效" }[body.match.status];
     document.querySelector("#match-status").textContent = status;
+    if (resultBadge) {
+      const outcome = body.match.outcome;
+      resultBadge.textContent = outcome ? (outcomeLabels[outcome] || "—") : "—";
+    }
     return body.match;
   };
 

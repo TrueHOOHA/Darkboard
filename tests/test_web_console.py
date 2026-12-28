@@ -974,6 +974,7 @@ def test_go_match_board_replay_dialogues_and_transcript(page: Page, live_server:
     assert left_rows.last.inner_text().strip() == "1"
     expect(page.locator('[data-ruler="bottom"]')).to_contain_text("黑方")
     expect(page.locator('[data-ruler="top"]')).to_contain_text("白方")
+    expect(page.locator("#match-result")).to_have_text("白方胜")
     expect(page.locator("#turn-indicator")).to_have_text("对局已结束")
     expect(page.locator('[data-dialogue="white"]')).to_have_text("黑方实际文字")
     expect(page.locator('[data-dialogue="black"]')).to_have_text("白方实际文字")
@@ -1004,16 +1005,19 @@ def test_go_match_board_replay_dialogues_and_transcript(page: Page, live_server:
         "element.dispatchEvent(new Event('input', { bubbles: true })); }"
     )
     expect(page.locator(".go-point[data-stone]")).to_have_count(0)
+    expect(page.locator("#turn-indicator")).to_have_text("黑方行动")
     page.locator("#replay-position").evaluate(
         "element => { element.value = '1'; "
         "element.dispatchEvent(new Event('input', { bubbles: true })); }"
     )
     expect(page.locator(".go-point[data-stone]")).to_have_count(1)
+    expect(page.locator("#turn-indicator")).to_have_text("白方行动")
     page.locator("#replay-position").evaluate(
         "element => { element.value = '4'; "
         "element.dispatchEvent(new Event('input', { bubbles: true })); }"
     )
     expect(page.locator(".go-point[data-stone]")).to_have_count(2)
+    expect(page.locator("#turn-indicator")).to_have_text("对局已结束")
     expect(page.get_by_role("combobox", name="回放速度")).to_be_visible()
     page.get_by_role("button", name="播放").click()
     expect(page.locator("#play-replay")).to_have_text("暂停")
@@ -1369,6 +1373,8 @@ def test_match_api_validates_game_kind_and_defaults_to_chess(page: Page, live_se
         headers={"Content-Type": "application/json"},
     )
     assert bad_version.status == 422
+    page.goto(live_server)
+    expect(page.locator(".version-selector")).to_have_count(0)
     page.goto(f"{live_server}/matches")
     expect(page.get_by_text("暂无对局。", exact=True)).to_be_visible()
 
@@ -1381,6 +1387,30 @@ def test_match_api_validates_game_kind_and_defaults_to_chess(page: Page, live_se
     matches = default_match.json()["matches"]
     assert len(matches) == 2
     assert all(match["game_kind"] == "chess" for match in matches)
+
+    go_match = page.request.post(
+        f"{live_server}/api/matches",
+        data=json.dumps({"white_id": white_id, "black_id": black_id, "game_kind": "go"}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert go_match.status == 202
+    go_matches = go_match.json()["matches"]
+    assert len(go_matches) == 2
+    assert all(match["game_kind"] == "go" for match in go_matches)
+
+    go_version = page.request.post(
+        f"{live_server}/api/rating-versions",
+        data=json.dumps(
+            {
+                "name": "go-api",
+                "player_ids": [white_id, black_id],
+                "game_kind": "go",
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert go_version.status == 202
+    assert go_version.json()["version"]["game_kind"] == "go"
 
 
 @pytest.mark.browser
