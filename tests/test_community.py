@@ -190,8 +190,8 @@ def test_default_package_catalog_contains_official_go_benchmark() -> None:
     assert sum(version.frozen_reference_ratings.values()) / 2 == pytest.approx(1500.0)
     assert len(version.calibration_games) >= 2
     public = json.dumps(version.to_dict(), ensure_ascii=False)
-    for secret in ("base_url", "api_key", "localhost", "127.0.0.1", "10.6.67.154"):
-        assert secret not in public
+    for leaked in ("base_url", "api_key", "localhost", "127.0.0.1", "http://", "https://"):
+        assert leaked not in public
 
 
 def game_record(
@@ -809,6 +809,7 @@ GO_PASS_GAME = ("pass", "pass")
 GO_BLACK_D4_GAME = ("d4", "pass", "pass")
 GO_BLACK_Q16_GAME = ("q16", "pass", "pass")
 GO_BLACK_D16_GAME = ("d16", "pass", "pass")
+GO_SCORING_CALIBRATION_GAME = ("d4", "q16", "pass", "pass")
 
 
 def build_go_version(version_id: str = "go-open-v1"):
@@ -832,8 +833,8 @@ def build_go_version(version_id: str = "go-open-v1"):
                 "black_id": "ref-a",
                 "outcome": "black_win",
                 "reason": "scoring",
-                "plies": 4,
-                "moves": ["d4", "q16", "pass", "pass"],
+                "plies": len(GO_SCORING_CALIBRATION_GAME),
+                "moves": list(GO_SCORING_CALIBRATION_GAME),
             },
         ],
     )
@@ -922,8 +923,8 @@ def test_go_benchmark_and_submission_replay_pass_scoring_moves() -> None:
                     "black_id": "ref-b",
                     "outcome": "white_win",
                     "reason": "scoring",
-                    "plies": 2,
-                    "moves": ["pass", "pass"],
+                    "plies": len(GO_PASS_GAME),
+                    "moves": list(GO_PASS_GAME),
                 }
             ],
         )
