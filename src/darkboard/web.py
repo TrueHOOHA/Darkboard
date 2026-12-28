@@ -429,7 +429,7 @@ def create_app(
         payload: CommunityMatchRequest,
     ) -> dict[str, object]:
         try:
-            benchmark = catalog.get(payload.public_rating_version)
+            catalog.get(payload.public_rating_version)
             candidate = store.players.get(payload.candidate_id)
             if candidate is None:
                 raise HTTPException(status_code=404, detail="AI Player 不存在。")
@@ -452,19 +452,12 @@ def create_app(
                 raise HTTPException(status_code=404, detail="参考 AI Player 不存在。")
             reference_records.append(reference)
         require_api_keys([candidate, *reference_records])
-        records = []
-        for reference_id in benchmark.reference_ids:
-            local_reference_id = payload.reference_player_ids[reference_id]
-            records.extend(
-                runner.start_pair(
-                    white_id=candidate.id,
-                    black_id=local_reference_id,
-                    origin=MatchOrigin.calibration(
-                        local_version.id,
-                        game_kind=benchmark.game_kind,
-                    ),
-                )
-            )
+        batch = runner.start_evaluation(
+            rating_version_id=local_version.id,
+            candidate_id=candidate.id,
+            pairs_per_reference=1,
+        )
+        records = store.matches.for_batch(batch.id)
         return {
             "local_version_id": local_version.id,
             "matches": [public_match(record) for record in records],

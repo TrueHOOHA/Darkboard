@@ -1473,6 +1473,7 @@ def test_community_go_match_uses_official_benchmark_rules(page: Page, live_serve
     matches = body["matches"]
     assert len(matches) == 4
     assert all(match["game_kind"] == "go" for match in matches)
+    assert all(match["purpose"] == "candidate" for match in matches)
     for match in matches:
         detail = None
         for _ in range(50):

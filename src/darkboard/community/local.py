@@ -23,7 +23,7 @@ from darkboard.community.validation import (
     _parse_game_kind,
     game_fingerprint,
 )
-from darkboard.domain import GameKind, MatchPurpose
+from darkboard.domain import GameKind
 from darkboard.rating import RatingEstimate
 from darkboard.storage.records import RatingVersionRecord
 from darkboard.store import Store
@@ -190,7 +190,6 @@ def export_submission(
         for pair in store.matches.completed_pairs(
             game_kind=benchmark.game_kind,
             rating_version_id=local_version_id,
-            purpose=MatchPurpose.CALIBRATION,
             player_ids=pair_options,
         ):
             participants = {game.match.white_id for game in pair.games} | {

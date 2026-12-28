@@ -635,7 +635,9 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             public_rating_version_id="chess-open-v1",
             reference_player_ids=bindings,
         )
-        community_origin = MatchOrigin.calibration(local_version.id, game_kind=GameKind.CHESS)
+        community_origin = MatchOrigin.candidate(
+            local_version.id, "batch-chess", game_kind=GameKind.CHESS
+        )
 
         record_pair(
             store,
@@ -779,7 +781,9 @@ def test_export_submission_rejects_incomplete_reference_coverage(tmp_path) -> No
             public_rating_version_id="chess-open-v1",
             reference_player_ids=bindings,
         )
-        community_origin = MatchOrigin.calibration(local_version.id, game_kind=GameKind.CHESS)
+        community_origin = MatchOrigin.candidate(
+            local_version.id, "batch-chess", game_kind=GameKind.CHESS
+        )
         record_pair(
             store,
             pair_id="pair-a",
@@ -1018,7 +1022,7 @@ def test_export_submission_for_go_replays_scoring_and_sanitizes(tmp_path) -> Non
             public_rating_version_id="go-open-v1",
             reference_player_ids=bindings,
         )
-        origin = MatchOrigin.calibration(local_version.id, game_kind=GameKind.GO)
+        origin = MatchOrigin.candidate(local_version.id, "batch-go", game_kind=GameKind.GO)
         record_pair(
             store,
             pair_id="go-pair-a",
