@@ -1,6 +1,6 @@
 # Darkboard 中国象棋接入规格
 
-Status: ready-for-agent
+Status: implemented
 
 ## Problem Statement
 

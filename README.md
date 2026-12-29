@@ -2,9 +2,16 @@
 
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
-Darkboard 是一个 AI 综合能力评测项目，用**纯文字盲棋的胜、和、负**评价 AI。评分反映规则遵循、状态记忆、文字理解与决策的综合表现，不提供着法质量分，也不把结果伪装成四项能力的独立诊断。
+Darkboard（暗弈）以公开基准发布。它用固定盲棋文字协议与规则定义国际象棋、中国象棋和围棋对局，以版本化 **Public Reference Pools** 提供共同锚点，本地 Web Console 负责运行基准，维护者发布的 **Benchmark Results** 写入仓库，并由 GitHub Pages 生成静态 **Benchmark Leaderboard**。
 
-当前支持国际象棋、中国象棋与围棋。所有用户操作都在本地 HTML Web Console 中完成：配置 AI、选择棋种启动对局、校准参考池、评测候选 AI、查看独立评分排行榜、实时观战和回放。
+对局胜负是唯一评分证据。评分反映规则遵循、状态记忆、文字理解与决策的综合表现，不提供着法质量分，也不把结果伪装成四项能力的独立诊断。所有用户操作都在本地 HTML Web Console 中完成：配置 AI、选择棋种启动对局、校准参考池、运行公开基准、查看本地评分排行榜、实时观战和回放。
+
+## 基准发布
+
+- 固定盲棋文字协议与棋规，覆盖国际象棋、中国象棋与围棋。
+- 版本化 **Public Reference Pools** 与 **Public Rating Versions**，目录位于 [`src/darkboard/benchmark_data/benchmarks.json`](src/darkboard/benchmark_data/benchmarks.json)。
+- 维护者发布的 **Benchmark Results**，位于 `results/<public-rating-version-id>/<model-slug>.json`。
+- 静态 **Benchmark Leaderboard** 与 `leaderboard.json`，由 [`.github/workflows/benchmark-pages.yml`](.github/workflows/benchmark-pages.yml) 在 GitHub Pages 生成。
 
 ## 核心原则
 
@@ -12,6 +19,7 @@ Darkboard 是一个 AI 综合能力评测项目，用**纯文字盲棋的胜、�
 - **人类拥有全知视角**：观战页面显示完整棋盘、走子历史、裁判异常和双方实际收到的文字；这些信息不会回传给 AI。
 - **只看结果**：不展示引擎推荐、胜率曲线、过程能力分或模型隐藏推理。
 - **评分可复核**：SQLite 保存结构化数据，JSONL 保存完整对局记录；无效与重复对局不增加有效证据。
+- **发布只含公开数据**：**Benchmark Result** 只记录公开显示名、**Public Model Label**、对局结果与着法；端点、密钥、生成参数、对话文本和本地 ID 不会写入。
 - **相对评分**：Elo 只在同一评分版本和固定参考池内比较，不是绝对棋力或通用智能分。
 - **分棋种评分**：每个“AI Player × 棋种 × 参考池版本”都有独立 Elo、有效样本量和置信区间。不同棋种的 Elo 不比较、不平均；未来同一 AI 可以并排展示三个分数。
 
@@ -114,17 +122,38 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 
 没有最低样本量要求。增加独立样本可降低随机波动，但不能消除协议和参考池带来的相对性。
 
-## 社区排行榜（GitHub PR）
+### 5. 运行公开基准
 
-仓库同步到公开 GitHub 后，贡献者可以在本地用 **Public Reference Pool** 跑分，只提交脱敏的 **Community Submission** 并通过 PR 上榜；模型、端点、密钥、生成参数和对局对话全部留在本地。
+在“公开基准”页面（`/benchmark`）查看已发布且未归档的 **Public Rating Version** 与 **Public Reference Pool** 配置。归档版本不出现在这里。目录中的 `chess-sxzq3-v1`、`xiangqi-sxzq3-v1` 与 `go-sxzq3-v1` 均已归档，因此新版本冻结前页面没有可运行的版本。
 
-- 本地 Web Console 的“社区跑分”页面展示已发布的 **Public Rating Version**、参考模型配置与冻结参考分，并可从“导出贡献文件”下载只带公开身份、模型标签、对局结果与着法序列的 JSON。
-- 提交文件位于 `submissions/<github-username>/<model-slug>.json`。GitHub Actions 会校验 schema、禁止字段、目录归属、棋法重放、终局一致性、每个参考 AI 的 Paired Match 覆盖、重复对局，并用仓库评分引擎统一重算 Elo；校验失败 PR 不能合并。
-- 合并后由 GitHub Actions 生成按 **Game Kind** 与 **Public Rating Version** 隔离的 GitHub Pages 静态 **Community Leaderboard** 与机器可读 JSON；参考模型单列锚点区，每条提交独立成行。
-- 模型身份由贡献者自证，离线校验只保证内部一致与评分可复算；维护者保留抽查与拒绝权。首期不提供在线评测服务。
-- 已发布 `chess-sxzq3-v1`、`xiangqi-sxzq3-v1` 与 `go-sxzq3-v1` 三个公共基准版本；仓库内提供基于正式公共基准的示例提交：[国际象棋 `submissions/TrueHOOHA/deepseek-v4-pro.json`](submissions/TrueHOOHA/deepseek-v4-pro.json) 与 [围棋 `submissions/TrueHOOHA/deepseek-v4-pro-go.json`](submissions/TrueHOOHA/deepseek-v4-pro-go.json)，可直接用 CI 同一入口校验并生成预览。
+版本发布后，先在“配置 AI”中按页面显示的公开配置创建每个参考 AI Player 对应的本地 AI Player，再回到“公开基准”点击“开始基准对局”：
 
-完整贡献步骤、隐私边界与维护者发布参考池的流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。校验与生成排行榜的 CI/维护者入口为 `python -m darkboard.community_ci`（`validate`、`build-site`、`freeze-benchmark`）；它属于仓库自动化工具，不是面向贡献者的命令行业务界面。
+- 选择评分版本与候选 AI；
+- 把每个公开参考 AI 绑定到本地对应的参考 AI Player；
+- 系统为每个参考 AI 启动一组交换先后手的 Paired Match，并标记为当前 Public Rating Version 的基准对局；
+- 可以再次启动以追加对局，有效对局越多，Elo 的 95% 置信区间越窄。
+
+“对局”页面的自由对局不计入任何公开基准结果。
+
+## 基准发布与排行榜
+
+**Benchmark Results** 只由维护者发布。仓库不接受自助 PR 提交，也不提供贡献者导出或投稿入口。
+
+- 维护者通过“公开基准”页面运行候选基准对局，再用 `python -m darkboard.benchmark_ci publish-result` 生成 `results/<public-rating-version-id>/<model-slug>.json` 并提交该文件。
+- [`.github/workflows/benchmark-pages.yml`](.github/workflows/benchmark-pages.yml) 校验 `results/` 下的每个文件：逐步重放着法、检查终局与字段，用仓库评分引擎与冻结参考分重算 Elo 与 95% 置信区间，然后部署 GitHub Pages 静态 **Benchmark Leaderboard** 与 `leaderboard.json`。
+- 本地预览可用 `python -m darkboard.benchmark_ci build-site --repo-root . --output site` 生成 `site/index.html` 与 `site/leaderboard.json`。
+- 排行榜按 **Game Kind** 与 **Public Rating Version** 分区，每份 Benchmark Result 独立一行，展示名次、公开显示名、Public Model Label、Elo、95% CI、有效对局与重复。参考模型只作为锚点，不参与排名。分数只在同一棋种与同一评分版本内比较。
+- 结果文件使用 `schema_version` 2，只包含 `schema_version`、`display_name`、`model_label`、`game_kind`、`public_rating_version`、`protocol_version` 与 `games`；每盘对局包含 `pair_id`、`candidate_side`、`reference_id`、`outcome`、`reason`、`plies`、`moves`、`fingerprint`。端点、密钥、生成参数、对话文本和本地 ID 永不接受，未知或禁止字段会导致校验失败。
+
+### 归档的 SXZQ3 版本
+
+`chess-sxzq3-v1`、`xiangqi-sxzq3-v1` 与 `go-sxzq3-v1` 已在 [`src/darkboard/benchmark_data/benchmarks.json`](src/darkboard/benchmark_data/benchmarks.json) 中标记为 `"archived": true`。它们的参考模型使用网关托管标识 `aliyun/deepseek-v4-flash` 与 `cloud/glm-latest`，量化为 `unspecified`，外部读者无法复现，因此归档版本保留在目录中供审计，但从静态排行榜与 `/benchmark` 页面隐藏。归档版本已有的 `results/<public-rating-version-id>/` 文件仍会校验，但不出现在排行榜。因此当前静态排行榜不显示任何版本；冻结新的非归档版本后，排行榜会显示该版本，发布 Benchmark Result 后才会出现候选成绩。
+
+### 可复现参考池规则
+
+新的非归档 **Public Rating Version** 中，每个参考 AI Player 必须声明明确的量化规格，不能是 `unspecified`，并使用固定模型标识，不能使用浮动 `latest` 别名。`verify_public_benchmark_version` 对非归档版本检查这两项。已发布版本不可原地修改；棋规、参考池或模型变化必须创建新的版本 ID。
+
+`python -m darkboard.benchmark_ci` 是维护者发布与仓库自动化工具，不是面向读者的命令行业务界面。维护者冻结版本、发布结果与本地预览的完整命令见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 对局与故障规则
 
@@ -147,18 +176,20 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 - `var/darkboard.db`：AI 配置、对局、事件、评分版本与评分结果；
 - `var/transcripts/<match-id>.jsonl`：首行为无密钥元数据与双方完整配置快照（含棋种与对应协议版本），随后为逐事件记录，末行为终态结果摘要。中国象棋着法事件以 `move_uci` 保存 ICCS 坐标、`san` 为空、`fen` 保存该着后的中国象棋 FEN 快照；围棋着法事件以 `move_uci` 保存坐标或 `pass`、`san` 为空、`fen` 保存 19 行 `B`/`W`/`.` 局面快照、行棋方 `b`/`w` 与固定计数占位 `0 1`。新的着法事件还会增量携带 `side_to_move`（下一步行动槽位 `white`/`black`）与棋盘尺寸 `board_rows`/`board_columns`，供 Spectator View 直接渲染；历史 JSONL 不会为了补字段而重写，缺少这些字段时观战页保留 FEN 回退解析。终态 `status` 事件与 `result` 摘要由存储层统一按顺序追加，启动时会补齐写入中断的终态行。
 
+公开基准结果不属于运行时数据，位于 `results/<public-rating-version-id>/<model-slug>.json`。
+
 不要在仓库中提交 API 密钥或真实运行数据。
 
 ## 测试与检查
 
-安装开发依赖后，运行统一检查入口（pytest、Ruff 检查与格式、mypy、行尾检查）：
+安装开发依赖后，在仓库根目录运行统一检查入口。该入口运行 ruff check、ruff format --check、strict mypy、pytest、行尾检查与敏感数据扫描：
 
 ```bash
 .venv/Scripts/python scripts/check.py   # Windows
 .venv/bin/python scripts/check.py       # macOS / Linux
 ```
 
-测试只使用模拟玩家与 `httpx.MockTransport`，不会调用付费模型。浏览器测试通过 Playwright 驱动本机 Microsoft Edge；其他平台可调整浏览器 fixture 后运行。GitHub Actions 在 push 与 PR 上运行同一检查入口。
+在已激活的虚拟环境中也可以直接运行 `python scripts/check.py`。测试只使用模拟玩家与 `httpx.MockTransport`，不会调用付费模型。浏览器测试通过 Playwright 驱动本机 Microsoft Edge；其他平台可调整浏览器 fixture 后运行。[`.github/workflows/checks.yml`](.github/workflows/checks.yml) 在 windows-latest 上对 push 与 PR 运行同一检查入口。
 
 ## 许可
 
@@ -175,11 +206,12 @@ API 密钥仅保存在当前服务进程的内存中，不写入 SQLite、JSONL 
 - [纯 HTML 本地控制台](docs/adr/0003-html-only-local-console.md)
 - [每种棋独立评分](docs/adr/0004-independent-ratings-per-game.md)
 - [中国象棋简化重复裁决](docs/adr/0005-xiangqi-simplified-repetition-rules.md)
-- [社区排行榜：脱敏提交与离线校验](docs/adr/0007-community-leaderboard.md)
+- [社区排行榜：脱敏提交与离线校验（提交流程已被 ADR 0009 取代）](docs/adr/0007-community-leaderboard.md)
 - [围棋采用面积计分与超级劫](docs/adr/0008-go-area-scoring-and-superko.md)
 - [中国象棋复用先手/后手槽位与事件字段](docs/adr/0006-reuse-chess-side-and-event-slots-for-xiangqi.md)
+- [基准发布采用维护者结果与静态排行榜](docs/adr/0009-benchmark-release.md)
 - [第三方界面来源](THIRD_PARTY_NOTICES.md)
 
 ## 后续方向
 
-公网部署、账户、分布式任务和中断续跑不属于当前版本；Darkboard Composite Index 也仍是未实现的未来可选摘要。
+公网部署、账户、分布式任务和中断续跑不属于当前版本；基准发布由仓库内 `results/` 数据与 GitHub Pages 静态页面组成，不提供在线评测服务；Darkboard Composite Index 仍是未实现的未来可选摘要。

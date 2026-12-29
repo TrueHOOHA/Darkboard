@@ -1,6 +1,6 @@
 # Darkboard
 
-Darkboard（暗弈）是一个通过纯文字盲棋对局结果评价 AI 综合能力的项目。长期覆盖国际象棋、围棋和中国象棋，首个完整对局闭环采用国际象棋。
+Darkboard（暗弈）是一个以公开基准发布的 AI 综合能力评测项目。它用纯文字盲棋协议与固定棋规定义对局，通过版本化 **Public Reference Pools**、**Benchmark Results** 与静态 **Benchmark Leaderboard** 评价 AI。长期覆盖国际象棋、围棋和中国象棋，首个完整对局闭环采用国际象棋。
 
 ## Language
 
@@ -48,12 +48,12 @@ _Avoid_: 单盘比较
 _Avoid_: 临时对手、跨版本混排、跨棋种共享对手池
 
 **Public Reference Pool**:
-属于单一 **Game Kind** 的公开固定 **Reference Pool**，由公开锁定的开放权重 **AI Player** 组成，其参考分以平均分 1500 冻结，作为社区成绩的共同尺子。
+属于单一 **Game Kind** 的公开固定 **Reference Pool**，由开放权重、声明明确量化规格并使用固定模型标识的公开锁定 **AI Player** 组成，第三方可以在本地复现；其参考分以平均分 1500 冻结，作为 **Benchmark Result** 的共同尺子。非归档版本不得使用 `unspecified` 量化或浮动 `latest` 模型别名。
 _Avoid_: 私有参考池、贡献者自定义锚点、跨棋种参考池
 
 **Public Rating Version**:
-对应一个 **Public Reference Pool** 与固定评分规则的公开评分版本；棋规、参考池或评分规则变化产生新版本，已有 **Community Submission** 保留在原版本中。
-_Avoid_: 跨版本混排、原地修改已发布参考池
+对应一个 **Public Reference Pool** 与固定评分规则的公开评分版本；棋规、参考池或评分规则变化产生新版本，已有 **Benchmark Result** 保留在原版本中。已发布版本不可原地修改；标记为 `archived` 的版本保留在目录中供审计，其 **Benchmark Result** 仍可留在仓库中校验但不展示，版本从 **Benchmark Leaderboard** 与本地 **Web Console** 的公开基准页面隐藏。
+_Avoid_: 跨版本混排、原地修改已发布参考池、修改归档版本
 
 **Match Record**:
 一盘 **Blind Match** 的完整可审计记录，包括文字对局、受测配置、异常和 **Match Result**；它用于复核与重算，不产生过程质量分。
@@ -76,8 +76,8 @@ _Avoid_: 数目法、死子协商、地盘计分
 _Avoid_: 和棋、AI 判负
 
 **Web Console**:
-Darkboard 唯一的用户操作界面，以本地 HTML 提供 **AI Player** 配置、对局启动、**Elo Rating** 排行榜、对局列表和 **Spectator View**，不提供命令行业务界面。
-_Avoid_: CLI 管理、公网控制台
+Darkboard 的本地基准运行界面，以本地 HTML 提供 **AI Player** 配置、对局启动、**Elo Rating** 排行榜、对局列表、**Spectator View** 和公开基准运行页面（`/benchmark`），不提供命令行业务界面或公网提交界面。
+_Avoid_: CLI 管理、公网控制台、在线评测服务
 
 **Spectator View**:
 **Web Console** 中供人类实时观看或回放 **Blind Match** 的视图，可以呈现真实棋盘、对局过程和各方实际收到的文字，但其信息不得进入任何 **AI Player** 的输入，也不产生过程评分。
@@ -88,13 +88,13 @@ _Avoid_: AI 局面提示、棋力分析评分、隐藏推理展示
 _Avoid_: 独立样本、无效对局、跨棋种重复
 
 **Public Model Label**:
-贡献者为受测本地 **AI Player** 填写的公开展示名称，用于 **Community Leaderboard**；与本地保密的模型、端点与生成参数配置解耦。
+维护者发布 **Benchmark Result** 时记录的公开展示名称，用于 **Benchmark Leaderboard**；与本地保密的模型、端点与生成参数配置解耦。
 _Avoid_: 本地模型配置、端点地址、密钥标识
 
-**Community Submission**:
-贡献者针对单一 **Game Kind** 与 **Public Rating Version** 提交的脱敏对局结果集合；只包含公开身份、**Public Model Label**、对 **Public Reference Pool** 的有效 **Match Result** 与着法记录，不包含本地 AI 配置、密钥或对话文本。
-_Avoid_: 本地配置备份、完整 **Match Record** 上传、密钥提交
+**Benchmark Result**:
+由维护者针对单一 **Game Kind** 与 **Public Rating Version** 发布的脱敏对局结果集合，写入 `results/<public-rating-version-id>/<model-slug>.json`；只包含公开显示名、**Public Model Label**、对 **Public Reference Pool** 的有效 **Match Result** 与着法记录，不包含本地 AI 配置、端点、密钥、生成参数、对话文本或本地 ID。
+_Avoid_: 本地配置备份、完整 **Match Record** 上传、密钥提交、自助 PR 提交
 
-**Community Leaderboard**:
-由 **Community Submission** 聚合生成、按 **Game Kind** 与 **Public Rating Version** 独立展示的公开 **Elo Rating** 排行榜；每份 **Community Submission** 为独立一行，参考模型单列为锚点，不跨棋种或跨评分版本合并。
+**Benchmark Leaderboard**:
+由维护者发布的 **Benchmark Result** 生成、按 **Game Kind** 与 **Public Rating Version** 独立展示的公开 **Elo Rating** 排行榜；每份 **Benchmark Result** 为独立一行，参考模型单列为锚点且不参与排名，归档版本不展示，不跨棋种或跨评分版本合并。
 _Avoid_: 跨棋种总榜、在线对战平台、实时评测服务
