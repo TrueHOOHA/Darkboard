@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from darkboard.adjudication import AdjudicationError, adjudicate_replay
-from darkboard.community.errors import CommunityError, CommunityErrorCode
+from darkboard.benchmark.errors import BenchmarkError, BenchmarkErrorCode
 from darkboard.domain import GameKind, Outcome, TerminationReason
 from darkboard.game_rules import game_spec
 
@@ -32,7 +32,7 @@ _CALIBRATION_KEYS = frozenset(
 
 def _require_mapping(value: Any, label: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
-        raise CommunityError(f"{label} must be an object")
+        raise BenchmarkError(f"{label} must be an object")
     return value
 
 
@@ -46,46 +46,46 @@ def _require_str(
 ) -> str:
     value = mapping.get(key)
     if not isinstance(value, str):
-        raise CommunityError(f"{label}.{key} must be text")
+        raise BenchmarkError(f"{label}.{key} must be text")
     if not allow_empty and not value.strip():
-        raise CommunityError(f"{label}.{key} must not be empty")
+        raise BenchmarkError(f"{label}.{key} must not be empty")
     if len(value) > max_length:
-        raise CommunityError(f"{label}.{key} is too long")
+        raise BenchmarkError(f"{label}.{key} is too long")
     return value
 
 
 def _require_non_negative_int(value: Any, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise CommunityError(f"{label} must be a non-negative integer")
+        raise BenchmarkError(f"{label} must be a non-negative integer")
     return int(value)
 
 
 def _require_number(value: Any, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise CommunityError(f"{label} must be a number")
+        raise BenchmarkError(f"{label} must be a number")
     result = float(value)
     if not math.isfinite(result):
-        raise CommunityError(f"{label} must be finite")
+        raise BenchmarkError(f"{label} must be finite")
     return result
 
 
 def _parse_game_kind(value: Any, label: str = "game_kind") -> GameKind:
     if not isinstance(value, str):
-        raise CommunityError(f"{label} must be text")
+        raise BenchmarkError(f"{label} must be text")
     try:
         return GameKind.parse(value)
     except ValueError:
-        raise CommunityError(
-            "unsupported Game Kind", CommunityErrorCode.GAME_KIND_MISMATCH
+        raise BenchmarkError(
+            "unsupported Game Kind", BenchmarkErrorCode.GAME_KIND_MISMATCH
         ) from None
 
 
 def _check_keys(mapping: Mapping[str, Any], allowed: frozenset[str], label: str) -> None:
     for key in mapping:
         if not isinstance(key, str) or key not in allowed:
-            raise CommunityError(
+            raise BenchmarkError(
                 f"{label} contains forbidden or unknown field: {key}",
-                CommunityErrorCode.FORBIDDEN_FIELD,
+                BenchmarkErrorCode.FORBIDDEN_FIELD,
                 subject=key,
             )
 
@@ -97,7 +97,7 @@ def game_fingerprint(
     reason: str,
     plies: int,
 ) -> str:
-    """Deterministic fingerprint for one sanitized community game."""
+    """Deterministic fingerprint for one sanitized benchmark game."""
     payload = {
         "moves": list(moves),
         "outcome": outcome,
@@ -121,17 +121,17 @@ def verify_replayed_game(
     max_plies = game_spec(kind).max_plies
     _require_non_negative_int(plies, "plies")
     if plies != len(moves):
-        raise CommunityError("plies does not match move count")
+        raise BenchmarkError("plies does not match move count")
     if plies > max_plies:
-        raise CommunityError("plies exceeds move limit")
+        raise BenchmarkError("plies exceeds move limit")
     try:
         outcome_value = Outcome(outcome)
     except ValueError:
-        raise CommunityError("unknown Match Result outcome") from None
+        raise BenchmarkError("unknown Match Result outcome") from None
     try:
         reason_value = TerminationReason(reason)
     except ValueError:
-        raise CommunityError("unknown termination reason") from None
+        raise BenchmarkError("unknown termination reason") from None
 
     rules = game_spec(kind).rules_factory()
     try:
@@ -143,15 +143,15 @@ def verify_replayed_game(
             max_plies=max_plies,
         )
     except AdjudicationError as error:
-        raise CommunityError(str(error)) from None
+        raise BenchmarkError(str(error)) from None
 
 
 def _parse_moves(value: Any, label: str) -> tuple[str, ...]:
     if not isinstance(value, list):
-        raise CommunityError(f"{label}.moves must be a list")
+        raise BenchmarkError(f"{label}.moves must be a list")
     moves: list[str] = []
     for move in value:
         if not isinstance(move, str):
-            raise CommunityError(f"{label}.moves must contain text")
+            raise BenchmarkError(f"{label}.moves must contain text")
         moves.append(move)
     return tuple(moves)

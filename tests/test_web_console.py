@@ -1439,24 +1439,42 @@ def test_xiangqi_running_match_streams_board_updates(page: Page, live_server: st
 
 
 @pytest.mark.browser
-def test_community_page_displays_official_go_benchmark_without_keys(
+def test_benchmark_page_shows_empty_state_for_archived_default_catalog(
     page: Page, live_server: str
 ) -> None:
-    page.goto(f"{live_server}/community")
-    expect(page.get_by_role("heading", name="社区跑分")).to_be_visible()
-    go_section = page.locator('section[data-rating-version="go-sxzq3-v1"]')
-    expect(go_section).to_be_visible()
-    expect(go_section).to_contain_text("darkboard-blind-go-v1")
-    expect(go_section).to_contain_text("aliyun/deepseek-v4-flash")
-    expect(go_section).to_contain_text("cloud/glm-latest")
-    expect(go_section).to_contain_text("1219.5")
-    expect(go_section).to_contain_text("1780.5")
+    page.goto(f"{live_server}/benchmark")
+    expect(page.get_by_role("heading", name="公开基准")).to_be_visible()
+    expect(page.get_by_text("暂无已发布的 Public Rating Version。")).to_be_visible()
+    for version_id in ("chess-sxzq3-v1", "xiangqi-sxzq3-v1", "go-sxzq3-v1"):
+        expect(page.locator(f'section[data-rating-version="{version_id}"]')).to_have_count(0)
+        expect(page.locator("body")).not_to_contain_text(version_id)
+    expect(page.get_by_role("button", name="开始基准对局")).to_be_disabled()
 
 
 @pytest.mark.browser
-def test_community_go_match_uses_official_benchmark_rules(page: Page, live_server: str) -> None:
-    configure_mock(page, live_server, "Go Ref Flash", "d4\npass", model="aliyun/deepseek-v4-flash")
-    configure_mock(page, live_server, "Go Ref GLM", "q16\npass", model="cloud/glm-latest")
+def test_benchmark_page_displays_published_benchmarks_without_keys(
+    page: Page, benchmark_live_server: str
+) -> None:
+    page.goto(f"{benchmark_live_server}/benchmark")
+    expect(page.get_by_role("heading", name="公开基准")).to_be_visible()
+    chess_section = page.locator('section[data-rating-version="chess-open-v1"]')
+    expect(chess_section).to_be_visible()
+    expect(chess_section).to_contain_text("darkboard-blind-chess-v1")
+    expect(chess_section).to_contain_text("open-model-a:7b-q4")
+    expect(chess_section).to_contain_text("Q4_K_M")
+    go_section = page.locator('section[data-rating-version="go-open-v1"]')
+    expect(go_section).to_be_visible()
+    expect(go_section).to_contain_text("darkboard-blind-go-v1")
+    expect(page.locator('section[data-rating-version="go-sxzq3-v1"]')).to_have_count(0)
+
+
+@pytest.mark.browser
+def test_benchmark_go_match_uses_official_benchmark_rules(
+    page: Page, benchmark_live_server: str
+) -> None:
+    live_server = benchmark_live_server
+    configure_mock(page, live_server, "Go Ref A", "d4\npass", model="open-model-a:7b-q4")
+    configure_mock(page, live_server, "Go Ref B", "q16\npass", model="open-model-b:8b-q4")
     configure_mock(page, live_server, "Go Candidate API", "pass\npass", model="private-model")
     page.goto(live_server)
     players = page.locator(".player-card").evaluate_all(
@@ -1464,14 +1482,14 @@ def test_community_go_match_uses_official_benchmark_rules(page: Page, live_serve
         "[card.querySelector('h3').textContent, card.dataset.playerId]))"
     )
     response = page.request.post(
-        f"{live_server}/api/community/matches",
+        f"{live_server}/api/benchmark/matches",
         data=json.dumps(
             {
-                "public_rating_version": "go-sxzq3-v1",
+                "public_rating_version": "go-open-v1",
                 "candidate_id": players["Go Candidate API"],
                 "reference_player_ids": {
-                    "deepseek-v4.1-flash": players["Go Ref Flash"],
-                    "glm-5.3": players["Go Ref GLM"],
+                    "ref-a": players["Go Ref A"],
+                    "ref-b": players["Go Ref B"],
                 },
             }
         ),
@@ -1499,17 +1517,34 @@ def test_community_go_match_uses_official_benchmark_rules(page: Page, live_serve
 
 
 @pytest.mark.browser
-def test_community_page_exports_sanitized_submission_from_browser(
-    page: Page, community_live_server: str
-) -> None:
-    live_server = community_live_server
+def test_benchmark_match_for_archived_version_returns_422(page: Page, live_server: str) -> None:
+    response = page.request.post(
+        f"{live_server}/api/benchmark/matches",
+        data=json.dumps(
+            {
+                "public_rating_version": "go-sxzq3-v1",
+                "candidate_id": "missing-candidate",
+                "reference_player_ids": {},
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status == 422
+    detail = response.json()["detail"]
+    assert "无法开始基准对局" in detail
+    assert "已归档" in detail
+
+
+@pytest.mark.browser
+def test_benchmark_page_starts_match_from_dialog(page: Page, benchmark_live_server: str) -> None:
+    live_server = benchmark_live_server
     configure_mock(page, live_server, "Ref A Local", "resign", model="open-model-a:7b-q4")
     configure_mock(page, live_server, "Ref B Local", "resign", model="open-model-b:8b-q4")
     configure_mock(page, live_server, "Candidate Local", "resign", model="private-model")
 
     page.goto(live_server)
-    page.get_by_role("link", name="社区跑分").click()
-    expect(page.get_by_role("heading", name="社区跑分")).to_be_visible()
+    page.get_by_role("link", name="公开基准").click()
+    expect(page.get_by_role("heading", name="公开基准")).to_be_visible()
     expect(page.get_by_text("chess-open-v1").first).to_be_visible()
     expect(page.get_by_text("Reference A").first).to_be_visible()
     expect(page.get_by_text("open-model-a:7b-q4").first).to_be_visible()
@@ -1521,63 +1556,11 @@ def test_community_page_exports_sanitized_submission_from_browser(
         dialog.locator('[data-reference-binding="ref-a"]').select_option(label="Ref A Local")
         dialog.locator('[data-reference-binding="ref-b"]').select_option(label="Ref B Local")
 
-    page.get_by_role("button", name="开始社区对局").click()
-    match_dialog = page.get_by_role("dialog", name="开始社区对局")
+    page.get_by_role("button", name="开始基准对局").click()
+    match_dialog = page.get_by_role("dialog", name="开始基准对局")
     match_dialog.get_by_label("评分版本").select_option("chess-open-v1")
     match_dialog.get_by_label("候选 AI").select_option(label="Candidate Local")
     bind_reference_players(match_dialog)
     with page.expect_navigation(wait_until="load"):
-        match_dialog.get_by_role("button", name="开始社区对局").click()
+        match_dialog.get_by_role("button", name="开始基准对局").click()
     expect(page.get_by_text("已完成", exact=True)).to_have_count(4, timeout=10000)
-
-    # Ordinary free matches on the 对局 page must not enter the submission.
-    start_paired_match(page, live_server, "Candidate Local", "Ref A Local")
-    expect(page.get_by_text("已完成", exact=True)).to_have_count(6, timeout=10000)
-
-    page.goto(f"{live_server}/community")
-    page.get_by_role("button", name="导出贡献文件").click()
-    dialog = page.get_by_role("dialog", name="导出贡献文件")
-
-    # Missing coverage for the xiangqi benchmark version shows an inline error.
-    dialog.get_by_label("评分版本").select_option("xiangqi-open-v1")
-    dialog.get_by_label("候选 AI").select_option(label="Candidate Local")
-    dialog.get_by_label("GitHub 用户名").fill("Alice")
-    dialog.get_by_label("公开显示名").fill("Alice Model")
-    dialog.get_by_label("Public Model Label").fill("Model One")
-    bind_reference_players(dialog)
-    dialog.get_by_role("button", name="导出贡献文件").click()
-    expect(dialog.locator(".form-error")).to_be_visible()
-    expect(dialog.locator(".form-error")).to_contain_text(re.compile("参考|Paired|覆盖|reference"))
-
-    dialog.get_by_label("评分版本").select_option("chess-open-v1")
-    bind_reference_players(dialog)
-    with page.expect_download() as download_info:
-        dialog.get_by_role("button", name="导出贡献文件").click()
-    download = download_info.value
-    assert download.suggested_filename == "model-one.json"
-    text = Path(download.path()).read_text(encoding="utf-8")
-    submitted = json.loads(text)
-    assert submitted["schema_version"] == 1
-    assert submitted["display_name"] == "Alice Model"
-    assert submitted["github_username"] == "Alice"
-    assert submitted["model_label"] == "Model One"
-    assert submitted["game_kind"] == "chess"
-    assert submitted["public_rating_version"] == "chess-open-v1"
-    assert len(submitted["games"]) == 4
-    assert all(game["reason"] == "resignation" for game in submitted["games"])
-    assert all(game["moves"] == [] for game in submitted["games"])
-    for leaked in (
-        "private-model",
-        "Candidate Local",
-        "Ref A Local",
-        "Ref B Local",
-        "base_url",
-        "api_key",
-        "temperature",
-        "max_tokens",
-        "script",
-    ):
-        assert leaked not in text
-    expect(page.locator("#community-export-status")).to_contain_text(
-        "submissions/Alice/model-one.json"
-    )

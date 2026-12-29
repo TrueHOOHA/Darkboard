@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from darkboard.community.errors import CommunityError, CommunityErrorCode
-from darkboard.community.validation import (
+from darkboard.benchmark.errors import BenchmarkError, BenchmarkErrorCode
+from darkboard.benchmark.validation import (
     _CALIBRATION_KEYS,
     _ID_PATTERN,
     _REFERENCE_KEYS,
@@ -28,7 +28,7 @@ from darkboard.evidence import outcome_score
 from darkboard.game_rules import game_spec
 from darkboard.rating import RatingGame, estimate_reference_ratings
 
-BENCHMARK_SCHEMA_VERSION = 1
+BENCHMARK_SCHEMA_VERSION = 2
 
 
 DEFAULT_ANCHOR = 1500.0
@@ -49,18 +49,18 @@ class PublicReferencePlayer:
         _check_keys(data, _REFERENCE_KEYS, "reference player")
         player_id = _require_str(data, "id", label="reference player", max_length=80)
         if _ID_PATTERN.fullmatch(player_id) is None:
-            raise CommunityError("reference player.id has an invalid format")
+            raise BenchmarkError("reference player.id has an invalid format")
         display_name = _require_str(data, "display_name", label="reference player", max_length=80)
         model = _require_str(data, "model", label="reference player", max_length=200)
         quantization = _require_str(data, "quantization", label="reference player", max_length=80)
         temperature = _require_number(data.get("temperature"), "reference player.temperature")
         if temperature != 0.0:
-            raise CommunityError("reference player.temperature must be 0")
+            raise BenchmarkError("reference player.temperature must be 0")
         max_tokens = _require_non_negative_int(
             data.get("max_tokens"), "reference player.max_tokens"
         )
         if max_tokens != 2048:
-            raise CommunityError("reference player.max_tokens must be 2048")
+            raise BenchmarkError("reference player.max_tokens must be 2048")
         return cls(
             id=player_id,
             display_name=display_name,
@@ -119,9 +119,9 @@ def _parse_calibration_game(
     white_id = _require_str(data, "white_id", label="calibration game", max_length=80)
     black_id = _require_str(data, "black_id", label="calibration game", max_length=80)
     if white_id not in reference_ids or black_id not in reference_ids:
-        raise CommunityError("calibration game references unknown reference player")
+        raise BenchmarkError("calibration game references unknown reference player")
     if white_id == black_id:
-        raise CommunityError("calibration game must use two different reference players")
+        raise BenchmarkError("calibration game must use two different reference players")
     outcome = _require_str(data, "outcome", label="calibration game", max_length=40)
     reason = _require_str(data, "reason", label="calibration game", max_length=60)
     plies = _require_non_negative_int(data.get("plies"), "calibration game.plies")
@@ -137,9 +137,9 @@ def _parse_calibration_game(
     if "fingerprint" in data:
         supplied = _require_str(data, "fingerprint", label="calibration game", max_length=64)
         if supplied != fingerprint:
-            raise CommunityError("calibration game.fingerprint does not match moves")
+            raise BenchmarkError("calibration game.fingerprint does not match moves")
     elif require_fingerprint:
-        raise CommunityError("calibration game.fingerprint is required")
+        raise BenchmarkError("calibration game.fingerprint is required")
     return CalibrationGame(
         pair_id=pair_id,
         white_id=white_id,
@@ -156,7 +156,7 @@ def _validate_calibration_pairs(
     games: Sequence[CalibrationGame], reference_ids: tuple[str, str]
 ) -> None:
     if not games:
-        raise CommunityError("Public Reference Pool requires calibration games")
+        raise BenchmarkError("Public Reference Pool requires calibration games")
     grouped: dict[str, list[CalibrationGame]] = defaultdict(list)
     for game in games:
         grouped[game.pair_id].append(game)
@@ -164,12 +164,12 @@ def _validate_calibration_pairs(
     expected_orientations = {(first, second), (second, first)}
     for pair_id, pair_games in grouped.items():
         if len(pair_games) != 2:
-            raise CommunityError(
+            raise BenchmarkError(
                 f"calibration pair {pair_id!r} must contain two colour-swapped games"
             )
         orientations = {(game.white_id, game.black_id) for game in pair_games}
         if orientations != expected_orientations:
-            raise CommunityError(f"calibration pair {pair_id!r} must swap reference colours")
+            raise BenchmarkError(f"calibration pair {pair_id!r} must swap reference colours")
 
 
 @dataclass(frozen=True)
@@ -180,6 +180,7 @@ class PublicRatingVersion:
     reference_players: tuple[PublicReferencePlayer, ...]
     calibration_games: tuple[CalibrationGame, ...]
     frozen_reference_ratings: Mapping[str, float]
+    archived: bool = False
 
     @property
     def reference_ids(self) -> tuple[str, ...]:
@@ -189,7 +190,7 @@ class PublicRatingVersion:
         for player in self.reference_players:
             if player.id == reference_id:
                 return player
-        raise CommunityError(f"unknown reference player: {reference_id}")
+        raise BenchmarkError(f"unknown reference player: {reference_id}")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -202,6 +203,7 @@ class PublicRatingVersion:
                 key: self.frozen_reference_ratings[key]
                 for key in sorted(self.frozen_reference_ratings)
             },
+            "archived": self.archived,
         }
 
 
@@ -233,41 +235,54 @@ def _compute_reference_ratings(version: PublicRatingVersion) -> dict[str, float]
     ratings: dict[str, float] = {}
     for player_id, estimate in estimates.items():
         if player_id not in version.reference_ids:
-            raise CommunityError("calibration games reference unknown reference player")
+            raise BenchmarkError("calibration games reference unknown reference player")
         if estimate.rating is None:
-            raise CommunityError("reference player has no valid calibration rating")
+            raise BenchmarkError("reference player has no valid calibration rating")
         ratings[player_id] = float(estimate.rating)
     if set(ratings) != set(version.reference_ids):
-        raise CommunityError("reference ratings must cover every reference player")
+        raise BenchmarkError("reference ratings must cover every reference player")
     return ratings
 
 
 def verify_public_benchmark_version(version: PublicRatingVersion) -> None:
     if _ID_PATTERN.fullmatch(version.id) is None:
-        raise CommunityError("Public Rating Version id has an invalid format")
+        raise BenchmarkError("Public Rating Version id has an invalid format")
     spec = game_spec(version.game_kind)
     if version.protocol_version != spec.protocol_version:
-        raise CommunityError(
+        raise BenchmarkError(
             "protocol_version does not match the Game Kind protocol",
-            CommunityErrorCode.PROTOCOL_MISMATCH,
+            BenchmarkErrorCode.PROTOCOL_MISMATCH,
         )
     reference_ids = version.reference_ids
     if len(reference_ids) != 2 or len(set(reference_ids)) != 2:
-        raise CommunityError("Public Reference Pool requires exactly two reference players")
+        raise BenchmarkError("Public Reference Pool requires exactly two reference players")
     _validate_calibration_pairs(version.calibration_games, (reference_ids[0], reference_ids[1]))
     computed = _compute_reference_ratings(version)
     frozen = {key: float(value) for key, value in version.frozen_reference_ratings.items()}
     if set(frozen) != set(reference_ids):
-        raise CommunityError("frozen reference ratings must cover every reference player")
+        raise BenchmarkError("frozen reference ratings must cover every reference player")
     for key in reference_ids:
         if not math.isfinite(frozen[key]):
-            raise CommunityError("frozen reference rating must be finite")
+            raise BenchmarkError("frozen reference rating must be finite")
         if not math.isclose(frozen[key], computed[key], rel_tol=0.0, abs_tol=1e-6):
-            raise CommunityError("frozen reference ratings do not match calibration games")
+            raise BenchmarkError("frozen reference ratings do not match calibration games")
     if not math.isclose(
         sum(frozen.values()) / len(frozen), DEFAULT_ANCHOR, rel_tol=0.0, abs_tol=1e-6
     ):
-        raise CommunityError("frozen reference ratings must average 1500")
+        raise BenchmarkError("frozen reference ratings must average 1500")
+    if not version.archived:
+        for player in version.reference_players:
+            if player.quantization.strip().casefold() == "unspecified":
+                raise BenchmarkError(
+                    f"reference player {player.id} quantization must be specified",
+                    BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE,
+                )
+            final_segment = player.model.rsplit("/", 1)[-1]
+            if final_segment.casefold().endswith("latest"):
+                raise BenchmarkError(
+                    f"reference player {player.id} model must not use a latest alias",
+                    BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE,
+                )
 
 
 def build_benchmark_version(
@@ -282,7 +297,7 @@ def build_benchmark_version(
     players = tuple(PublicReferencePlayer.from_mapping(player) for player in reference_players)
     reference_ids = tuple(player.id for player in players)
     if len(reference_ids) != 2 or len(set(reference_ids)) != 2:
-        raise CommunityError("Public Reference Pool requires exactly two reference players")
+        raise BenchmarkError("Public Reference Pool requires exactly two reference players")
     parsed_games = tuple(
         _parse_calibration_game(
             game,
@@ -326,6 +341,7 @@ def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicRatingVersion:
                 "reference_players",
                 "calibration_games",
                 "frozen_reference_ratings",
+                "archived",
             }
         ),
         "benchmark version",
@@ -338,14 +354,14 @@ def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicRatingVersion:
     )
     raw_players = data.get("reference_players")
     if not isinstance(raw_players, list):
-        raise CommunityError("benchmark version.reference_players must be a list")
+        raise BenchmarkError("benchmark version.reference_players must be a list")
     players = tuple(PublicReferencePlayer.from_mapping(item) for item in raw_players)
     reference_ids = tuple(player.id for player in players)
     if len(reference_ids) != 2 or len(set(reference_ids)) != 2:
-        raise CommunityError("Public Reference Pool requires exactly two reference players")
+        raise BenchmarkError("Public Reference Pool requires exactly two reference players")
     raw_games = data.get("calibration_games")
     if not isinstance(raw_games, list):
-        raise CommunityError("benchmark version.calibration_games must be a list")
+        raise BenchmarkError("benchmark version.calibration_games must be a list")
     reference_id_set = frozenset(reference_ids)
     games = tuple(
         _parse_calibration_game(
@@ -360,10 +376,13 @@ def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicRatingVersion:
     frozen: dict[str, float] = {}
     for key, value in raw_ratings.items():
         if not isinstance(key, str):
-            raise CommunityError("frozen reference rating key must be text")
+            raise BenchmarkError("frozen reference rating key must be text")
         if key not in reference_id_set:
-            raise CommunityError("frozen reference rating references unknown player")
+            raise BenchmarkError("frozen reference rating references unknown player")
         frozen[key] = _require_number(value, f"frozen_reference_ratings.{key}")
+    archived = data.get("archived", False)
+    if not isinstance(archived, bool):
+        raise BenchmarkError("benchmark version.archived must be a boolean")
     version = PublicRatingVersion(
         id=version_id,
         game_kind=kind,
@@ -371,13 +390,14 @@ def _parse_benchmark_version(payload: Mapping[str, Any]) -> PublicRatingVersion:
         reference_players=players,
         calibration_games=games,
         frozen_reference_ratings=frozen,
+        archived=archived,
     )
     verify_public_benchmark_version(version)
     return version
 
 
-class CommunityCatalog:
-    """Read-only collection of published Public Rating Versions."""
+class BenchmarkCatalog:
+    """Read-only collection of Public Rating Versions."""
 
     def __init__(self, versions: Iterable[PublicRatingVersion]) -> None:
         version_list = list(versions)
@@ -385,7 +405,7 @@ class CommunityCatalog:
         for version in version_list:
             verify_public_benchmark_version(version)
             if version.id in seen:
-                raise CommunityError(f"duplicate Public Rating Version: {version.id}")
+                raise BenchmarkError(f"duplicate Public Rating Version: {version.id}")
             seen.add(version.id)
         self._versions = tuple(version_list)
 
@@ -393,16 +413,29 @@ class CommunityCatalog:
     def versions(self) -> tuple[PublicRatingVersion, ...]:
         return self._versions
 
+    @property
+    def published(self) -> tuple[PublicRatingVersion, ...]:
+        return tuple(version for version in self._versions if not version.archived)
+
     def get(self, version_id: str) -> PublicRatingVersion:
         for version in self._versions:
             if version.id == version_id:
                 return version
-        raise CommunityError(
-            f"unknown Public Rating Version: {version_id}", CommunityErrorCode.UNKNOWN_VERSION
+        raise BenchmarkError(
+            f"unknown Public Rating Version: {version_id}", BenchmarkErrorCode.UNKNOWN_VERSION
         )
 
+    def require_published(self, version_id: str) -> PublicRatingVersion:
+        version = self.get(version_id)
+        if version.archived:
+            raise BenchmarkError(
+                f"Public Rating Version is archived: {version_id}",
+                BenchmarkErrorCode.ARCHIVED_VERSION,
+            )
+        return version
+
     @classmethod
-    def from_dict(cls, payload: Mapping[str, Any]) -> CommunityCatalog:
+    def from_dict(cls, payload: Mapping[str, Any]) -> BenchmarkCatalog:
         data = _require_mapping(payload, "benchmark catalog")
         _check_keys(
             data,
@@ -410,21 +443,21 @@ class CommunityCatalog:
             "benchmark catalog",
         )
         if data.get("schema_version") != BENCHMARK_SCHEMA_VERSION:
-            raise CommunityError("unsupported benchmark catalog schema_version")
+            raise BenchmarkError("unsupported benchmark catalog schema_version")
         raw_versions = data.get("versions")
         if not isinstance(raw_versions, list):
-            raise CommunityError("benchmark catalog.versions must be a list")
+            raise BenchmarkError("benchmark catalog.versions must be a list")
         return cls(_parse_benchmark_version(item) for item in raw_versions)
 
     @classmethod
-    def from_file(cls, path: Path) -> CommunityCatalog:
+    def from_file(cls, path: Path) -> BenchmarkCatalog:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            raise CommunityError("unable to read benchmark catalog") from None
+            raise BenchmarkError("unable to read benchmark catalog") from None
         return cls.from_dict(_require_mapping(payload, "benchmark catalog"))
 
     @classmethod
-    def load_default(cls) -> CommunityCatalog:
-        default_path = Path(__file__).resolve().parent.parent / "community_data" / "benchmarks.json"
+    def load_default(cls) -> BenchmarkCatalog:
+        default_path = Path(__file__).resolve().parent.parent / "benchmark_data" / "benchmarks.json"
         return cls.from_file(default_path)

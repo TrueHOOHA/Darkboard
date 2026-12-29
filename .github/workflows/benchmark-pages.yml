@@ -1,14 +1,12 @@
-name: Publish community leaderboard
+name: Publish benchmark leaderboard
 
 on:
   push:
     branches: [main]
     paths:
-      - "submissions/**"
-      - "src/darkboard/community.py"
-      - "src/darkboard/community_ci.py"
-      - "src/darkboard/community_data/**"
-      - "src/darkboard/templates/community_leaderboard.html"
+      - "results/**"
+      - "src/darkboard/**"
+      - "pyproject.toml"
   workflow_dispatch:
 
 permissions:
@@ -31,7 +29,7 @@ jobs:
       - name: Install package
         run: python -m pip install -e .
       - name: Build static leaderboard
-        run: python -m darkboard.community_ci build-site --output site
+        run: python -m darkboard.benchmark_ci build-site --output site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

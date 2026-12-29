@@ -5,21 +5,20 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from darkboard.community.catalog import (
-    CommunityCatalog,
+from darkboard.benchmark.catalog import (
+    BenchmarkCatalog,
     PublicRatingVersion,
     PublicReferencePlayer,
     build_benchmark_version,
 )
-from darkboard.community.errors import CommunityError, CommunityErrorCode
-from darkboard.community.submission import (
-    _GITHUB_USER_PATTERN,
-    SUBMISSION_SCHEMA_VERSION,
-    ExportedSubmission,
+from darkboard.benchmark.errors import BenchmarkError, BenchmarkErrorCode
+from darkboard.benchmark.result import (
+    RESULT_SCHEMA_VERSION,
+    ExportedResult,
     _slugify_model_label,
-    validate_submission,
+    validate_result,
 )
-from darkboard.community.validation import (
+from darkboard.benchmark.validation import (
     _parse_game_kind,
     game_fingerprint,
 )
@@ -28,7 +27,7 @@ from darkboard.rating import RatingEstimate
 from darkboard.storage.records import RatingVersionRecord
 from darkboard.store import Store
 
-COMMUNITY_VERSION_PREFIX = "community:"
+BENCHMARK_VERSION_PREFIX = "benchmark:"
 
 
 def check_local_reference_config(
@@ -41,10 +40,10 @@ def check_local_reference_config(
         or local_player.temperature != reference.temperature
         or local_player.max_tokens != reference.max_tokens
     ):
-        raise CommunityError(
+        raise BenchmarkError(
             f"local AI Player for reference {reference_id} "
             "does not match the public reference configuration",
-            CommunityErrorCode.REFERENCE_CONFIG_MISMATCH,
+            BenchmarkErrorCode.REFERENCE_CONFIG_MISMATCH,
         )
 
 
@@ -54,24 +53,24 @@ def validate_reference_bindings(
     reference_player_ids: Mapping[str, str],
 ) -> dict[str, str]:
     if set(reference_player_ids) != set(benchmark.reference_ids):
-        raise CommunityError(
+        raise BenchmarkError(
             "reference_player_ids must bind every public reference player",
-            CommunityErrorCode.REFERENCE_BINDING,
+            BenchmarkErrorCode.REFERENCE_BINDING,
         )
     local_ids = list(reference_player_ids.values())
     if len(set(local_ids)) != len(local_ids):
-        raise CommunityError(
+        raise BenchmarkError(
             "each public reference must bind a distinct local AI Player",
-            CommunityErrorCode.REFERENCE_BINDING,
+            BenchmarkErrorCode.REFERENCE_BINDING,
         )
     local_to_reference: dict[str, str] = {}
     for reference_id, local_id in reference_player_ids.items():
         reference = benchmark.reference_player(reference_id)
         local_player = store.players.get(local_id)
         if local_player is None:
-            raise CommunityError(
+            raise BenchmarkError(
                 f"local AI Player for reference {reference_id} does not exist",
-                CommunityErrorCode.REFERENCE_BINDING,
+                BenchmarkErrorCode.REFERENCE_BINDING,
             )
         check_local_reference_config(local_player, reference, reference_id)
         local_to_reference[local_id] = reference_id
@@ -85,31 +84,31 @@ def local_version_name(version_id: str, reference_player_ids: Mapping[str, str])
         separators=(",", ":"),
     )
     digest = hashlib.sha256(payload.encode()).hexdigest()[:12]
-    return f"{COMMUNITY_VERSION_PREFIX}{version_id}:{digest}"
+    return f"{BENCHMARK_VERSION_PREFIX}{version_id}:{digest}"
 
 
 def ensure_local_reference_version(
-    catalog: CommunityCatalog,
+    catalog: BenchmarkCatalog,
     store: Store,
     *,
     public_rating_version_id: str,
     reference_player_ids: Mapping[str, str],
 ) -> RatingVersionRecord:
-    benchmark = catalog.get(public_rating_version_id)
+    benchmark = catalog.require_published(public_rating_version_id)
     local_to_reference = validate_reference_bindings(store, benchmark, reference_player_ids)
     name = local_version_name(benchmark.id, reference_player_ids)
     for existing in store.ratings.list_versions():
         if existing.name == name:
             if existing.game_kind is not benchmark.game_kind:
-                raise CommunityError(
-                    "local community rating version has a different Game Kind",
-                    CommunityErrorCode.GAME_KIND_MISMATCH,
+                raise BenchmarkError(
+                    "local benchmark rating version has a different Game Kind",
+                    BenchmarkErrorCode.GAME_KIND_MISMATCH,
                 )
             members = {member.id for member in store.ratings.reference_members(existing.id)}
             if members != set(local_to_reference):
-                raise CommunityError(
-                    "local community rating version has different reference bindings",
-                    CommunityErrorCode.REFERENCE_BINDING,
+                raise BenchmarkError(
+                    "local benchmark rating version has different reference bindings",
+                    BenchmarkErrorCode.REFERENCE_BINDING,
                 )
             return existing
     version = store.ratings.create_version(
@@ -131,12 +130,12 @@ def ensure_local_reference_version(
     store.ratings.save_reference_ratings(version.id, estimates)
     refreshed = store.ratings.get_version(version.id)
     if refreshed is None:
-        raise CommunityError("local community rating version was not saved")
+        raise BenchmarkError("local benchmark rating version was not saved")
     return refreshed
 
 
-def export_submission(
-    catalog: CommunityCatalog,
+def export_result(
+    catalog: BenchmarkCatalog,
     store: Store,
     *,
     public_rating_version_id: str,
@@ -144,33 +143,28 @@ def export_submission(
     reference_player_ids: Mapping[str, str],
     display_name: str,
     model_label: str,
-    github_username: str,
-) -> ExportedSubmission:
-    benchmark = catalog.get(public_rating_version_id)
+) -> ExportedResult:
+    benchmark = catalog.require_published(public_rating_version_id)
     display = display_name.strip()
     label = model_label.strip()
     if not display:
-        raise CommunityError(
-            "display_name must not be empty", CommunityErrorCode.DISPLAY_NAME_INVALID
+        raise BenchmarkError(
+            "display_name must not be empty", BenchmarkErrorCode.DISPLAY_NAME_INVALID
         )
     if not label:
-        raise CommunityError(
-            "model_label must not be empty", CommunityErrorCode.MODEL_LABEL_INVALID
-        )
-    if _GITHUB_USER_PATTERN.fullmatch(github_username) is None:
-        raise CommunityError(
-            "github_username has an invalid format", CommunityErrorCode.SUBMISSION_OWNERSHIP
+        raise BenchmarkError(
+            "model_label must not be empty", BenchmarkErrorCode.MODEL_LABEL_INVALID
         )
     local_to_reference = validate_reference_bindings(store, benchmark, reference_player_ids)
     if candidate_player_id in local_to_reference:
-        raise CommunityError(
+        raise BenchmarkError(
             "candidate AI Player cannot also be a reference AI Player",
-            CommunityErrorCode.CANDIDATE_INVALID,
+            BenchmarkErrorCode.CANDIDATE_INVALID,
         )
     candidate = store.players.get(candidate_player_id)
     if candidate is None:
-        raise CommunityError(
-            "candidate AI Player does not exist", CommunityErrorCode.CANDIDATE_INVALID
+        raise BenchmarkError(
+            "candidate AI Player does not exist", BenchmarkErrorCode.CANDIDATE_INVALID
         )
 
     local_name = local_version_name(benchmark.id, reference_player_ids)
@@ -233,23 +227,22 @@ def export_submission(
 
     slug = _slugify_model_label(label)
     filename = f"{slug}.json"
-    relative_path = f"submissions/{github_username}/{filename}"
-    submission: dict[str, Any] = {
-        "schema_version": SUBMISSION_SCHEMA_VERSION,
+    relative_path = f"results/{benchmark.id}/{filename}"
+    payload: dict[str, Any] = {
+        "schema_version": RESULT_SCHEMA_VERSION,
         "display_name": display,
-        "github_username": github_username,
         "model_label": label,
         "game_kind": benchmark.game_kind.value,
         "public_rating_version": benchmark.id,
         "protocol_version": benchmark.protocol_version,
         "games": games,
     }
-    validated = validate_submission(catalog, submission, relative_path=relative_path)
-    return ExportedSubmission(
+    validated = validate_result(catalog, payload, relative_path=relative_path)
+    return ExportedResult(
         relative_path=relative_path,
         filename=filename,
-        submission=submission,
-        validated=validated,
+        payload=payload,
+        result=validated,
     )
 
 
@@ -267,20 +260,20 @@ def freeze_benchmark_from_store(
     )
     reference_ids = tuple(player.id for player in parsed_players)
     if len(reference_ids) != 2 or len(set(reference_ids)) != 2:
-        raise CommunityError("Public Reference Pool requires exactly two reference players")
+        raise BenchmarkError("Public Reference Pool requires exactly two reference players")
     if set(reference_player_ids) != set(reference_ids):
-        raise CommunityError(
+        raise BenchmarkError(
             "reference_player_ids must bind every public reference player",
-            CommunityErrorCode.REFERENCE_BINDING,
+            BenchmarkErrorCode.REFERENCE_BINDING,
         )
     local_to_reference: dict[str, str] = {}
     for reference in parsed_players:
         local_id = reference_player_ids[reference.id]
         local_player = store.players.get(local_id)
         if local_player is None:
-            raise CommunityError(
+            raise BenchmarkError(
                 f"local AI Player for reference {reference.id} does not exist",
-                CommunityErrorCode.REFERENCE_BINDING,
+                BenchmarkErrorCode.REFERENCE_BINDING,
             )
         check_local_reference_config(local_player, reference, reference.id)
         local_to_reference[local_id] = reference.id
@@ -316,9 +309,9 @@ def freeze_benchmark_from_store(
                 }
             )
     if not calibration_games:
-        raise CommunityError(
+        raise BenchmarkError(
             "no completed calibration Paired Matches found",
-            CommunityErrorCode.NO_COMMUNITY_MATCHES,
+            BenchmarkErrorCode.NO_BENCHMARK_GAMES,
         )
     return build_benchmark_version(
         id=version_id,

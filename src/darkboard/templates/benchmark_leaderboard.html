@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Darkboard · 社区排行榜</title>
+    <title>Darkboard · 排行榜</title>
     <style>
       :root { color-scheme: light dark; }
       body { margin: 0; padding: 32px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; }
@@ -21,9 +21,9 @@
   <body>
     <main>
       <header>
-        <p class="muted">DARKBOARD COMMUNITY LEADERBOARD</p>
-        <h1>暗弈 · 社区排行榜</h1>
-        <p>每条 Community Submission 独立成行；分数只在同一 Game Kind 与同一 Public Rating Version 内比较。参考模型仅作为锚点展示，不参与候选排名。</p>
+        <p class="muted">DARKBOARD BENCHMARK LEADERBOARD</p>
+        <h1>暗弈 · 排行榜</h1>
+        <p>每条 Benchmark Result 独立成行；分数只在同一 Game Kind 与同一 Public Rating Version 内比较。参考模型仅作为锚点展示，不参与候选排名。</p>
       </header>
       {% for kind in leaderboard.game_kinds %}
       <section data-game-kind="{{ kind.kind }}">
@@ -35,14 +35,13 @@
           {% if version.candidates %}
           <table>
             <thead>
-              <tr><th>名次</th><th>公开显示名</th><th>GitHub</th><th>Public Model Label</th><th>Elo</th><th>95% CI</th><th>有效对局</th><th>重复</th></tr>
+              <tr><th>名次</th><th>公开显示名</th><th>Public Model Label</th><th>Elo</th><th>95% CI</th><th>有效对局</th><th>重复</th></tr>
             </thead>
             <tbody>
               {% for row in version.candidates %}
               <tr>
                 <td>{{ loop.index }}</td>
                 <td>{{ row.display_name }}</td>
-                <td>{{ row.github_username }}</td>
                 <td>{{ row.model_label }}</td>
                 <td>{% if row.rating is not none %}{{ "%.1f"|format(row.rating) }}{% else %}—{% endif %}</td>
                 <td>{% if row.ci_low is not none and row.ci_high is not none %}{{ "%.0f"|format(row.ci_low) }}–{{ "%.0f"|format(row.ci_high) }}{% else %}—{% endif %}</td>
@@ -53,7 +52,7 @@
             </tbody>
           </table>
           {% else %}
-          <p class="empty">该版本暂无 Community Submission。</p>
+          <p class="empty">该版本暂无 Benchmark Result。</p>
           {% endif %}
           <h4>参考锚点</h4>
           <table>

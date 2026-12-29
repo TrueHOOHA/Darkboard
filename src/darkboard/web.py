@@ -13,12 +13,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
-from darkboard.community import (
-    COMMUNITY_VERSION_PREFIX,
-    CommunityCatalog,
-    CommunityError,
-    CommunityErrorCode,
-    CommunityService,
+from darkboard.benchmark import (
+    BENCHMARK_VERSION_PREFIX,
+    BenchmarkCatalog,
+    BenchmarkError,
+    BenchmarkErrorCode,
+    BenchmarkService,
 )
 from darkboard.domain import GameKind
 from darkboard.game_rules import GAME_SPECS, game_spec
@@ -39,35 +39,40 @@ TEMPLATES.env.globals["game_spec"] = game_spec
 TEMPLATES.env.globals["default_max_tokens"] = DEFAULT_MAX_TOKENS
 MATRIX_GAME_KINDS = tuple(GAME_SPECS)
 
-_COMMUNITY_ERROR_MESSAGES = {
-    CommunityErrorCode.INVALID_DATA: "提交数据或本地配置不符合社区规则。",
-    CommunityErrorCode.FORBIDDEN_FIELD: "包含禁止或未知字段。",
-    CommunityErrorCode.REFERENCE_CONFIG_MISMATCH: (
+_BENCHMARK_ERROR_MESSAGES = {
+    BenchmarkErrorCode.INVALID_DATA: "结果数据或本地配置不符合基准规则。",
+    BenchmarkErrorCode.FORBIDDEN_FIELD: "包含禁止或未知字段。",
+    BenchmarkErrorCode.REFERENCE_CONFIG_MISMATCH: (
         "参考 AI Player 的模型或生成参数与公开参考配置不一致。"
     ),
-    CommunityErrorCode.MISSING_REFERENCE_COVERAGE: (
+    BenchmarkErrorCode.MISSING_REFERENCE_COVERAGE: (
         "每个参考 AI 至少需要一组已完成的 Paired Match。"
     ),
-    CommunityErrorCode.NO_COMMUNITY_MATCHES: (
-        "尚未找到符合条件的社区跑分对局，请先完成社区 Paired Match。"
+    BenchmarkErrorCode.NO_BENCHMARK_GAMES: (
+        "尚未找到符合条件的基准对局，请先完成基准 Paired Match。"
     ),
-    CommunityErrorCode.UNKNOWN_VERSION: "未知的 Public Rating Version。",
-    CommunityErrorCode.PROTOCOL_MISMATCH: "协议版本与 Public Rating Version 不一致。",
-    CommunityErrorCode.GAME_KIND_MISMATCH: "棋种与 Public Rating Version 不一致或不受支持。",
-    CommunityErrorCode.SUBMISSION_OWNERSHIP: "GitHub 用户名、目录归属或提交路径不合法。",
-    CommunityErrorCode.DISPLAY_NAME_INVALID: "公开显示名不合法。",
-    CommunityErrorCode.MODEL_LABEL_INVALID: "Public Model Label 不合法。",
-    CommunityErrorCode.CANDIDATE_INVALID: "候选 AI Player 不存在，或同时被用作参考 AI Player。",
-    CommunityErrorCode.REFERENCE_BINDING: "参考 AI 绑定不完整，或与公开参考配置不一致。",
-    CommunityErrorCode.SCHEMA_VERSION: "提交文件 schema_version 不受支持。",
+    BenchmarkErrorCode.UNKNOWN_VERSION: "未知的 Public Rating Version。",
+    BenchmarkErrorCode.ARCHIVED_VERSION: (
+        "该 Public Rating Version 已归档，不能用于基准对局或成绩发布。"
+    ),
+    BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE: (
+        "参考模型必须写明量化规格，且不能使用 latest 浮动别名。"
+    ),
+    BenchmarkErrorCode.PROTOCOL_MISMATCH: "协议版本与 Public Rating Version 不一致。",
+    BenchmarkErrorCode.GAME_KIND_MISMATCH: "棋种与 Public Rating Version 不一致或不受支持。",
+    BenchmarkErrorCode.DISPLAY_NAME_INVALID: "公开显示名不合法。",
+    BenchmarkErrorCode.MODEL_LABEL_INVALID: "Public Model Label 不合法。",
+    BenchmarkErrorCode.CANDIDATE_INVALID: "候选 AI Player 不存在，或同时被用作参考 AI Player。",
+    BenchmarkErrorCode.REFERENCE_BINDING: "参考 AI 绑定不完整，或与公开参考配置不一致。",
+    BenchmarkErrorCode.SCHEMA_VERSION: "结果文件 schema_version 不受支持。",
 }
 
 
-def localize_community_error(error: CommunityError) -> str:
-    if error.code is CommunityErrorCode.FORBIDDEN_FIELD and error.subject:
+def localize_benchmark_error(error: BenchmarkError) -> str:
+    if error.code is BenchmarkErrorCode.FORBIDDEN_FIELD and error.subject:
         return f"包含禁止或未知字段 {error.subject}。"
-    return _COMMUNITY_ERROR_MESSAGES.get(
-        error.code, _COMMUNITY_ERROR_MESSAGES[CommunityErrorCode.INVALID_DATA]
+    return _BENCHMARK_ERROR_MESSAGES.get(
+        error.code, _BENCHMARK_ERROR_MESSAGES[BenchmarkErrorCode.INVALID_DATA]
     )
 
 
@@ -92,16 +97,7 @@ class MatchRequest(BaseModel):
     game_kind: str = GameKind.CHESS.value
 
 
-class CommunityExportRequest(BaseModel):
-    public_rating_version: str
-    candidate_id: str
-    reference_player_ids: dict[str, str]
-    display_name: str = Field(min_length=1, max_length=80)
-    model_label: str = Field(min_length=1, max_length=120)
-    github_username: str = Field(min_length=1, max_length=39)
-
-
-class CommunityMatchRequest(BaseModel):
+class BenchmarkMatchRequest(BaseModel):
     public_rating_version: str
     candidate_id: str
     reference_player_ids: dict[str, str]
@@ -120,18 +116,18 @@ class EvaluationRequest(BaseModel):
 
 
 def create_app(
-    *,
     data_dir: str | Path = "var",
-    community_catalog: CommunityCatalog | Path | None = None,
+    *,
+    benchmark_catalog: BenchmarkCatalog | Path | None = None,
 ) -> FastAPI:
     store = Store(Path(data_dir))
-    if isinstance(community_catalog, CommunityCatalog):
-        catalog = community_catalog
-    elif community_catalog is not None:
-        catalog = CommunityCatalog.from_file(community_catalog)
+    if isinstance(benchmark_catalog, BenchmarkCatalog):
+        catalog = benchmark_catalog
+    elif benchmark_catalog is not None:
+        catalog = BenchmarkCatalog.from_file(benchmark_catalog)
     else:
-        catalog = CommunityCatalog.load_default()
-    community = CommunityService(catalog)
+        catalog = BenchmarkCatalog.load_default()
+    benchmark = BenchmarkService(catalog)
     api_keys: dict[str, str] = {}
     runner = MatchRunner(store, api_keys)
     runner.recover_interrupted()
@@ -172,7 +168,7 @@ def create_app(
         versions = tuple(
             version
             for version in all_versions
-            if not version.name.startswith(COMMUNITY_VERSION_PREFIX)
+            if not version.name.startswith(BENCHMARK_VERSION_PREFIX)
         )
         view = build_leaderboard_view(
             LeaderboardData(
@@ -232,8 +228,8 @@ def create_app(
             },
         )
 
-    @app.get("/community", response_class=HTMLResponse)
-    async def community_page(request: Request) -> HTMLResponse:
+    @app.get("/benchmark", response_class=HTMLResponse)
+    async def benchmark_page(request: Request) -> HTMLResponse:
         versions = [
             {
                 "id": version.id,
@@ -253,7 +249,7 @@ def create_app(
                     for player in version.reference_players
                 ],
             }
-            for version in catalog.versions
+            for version in catalog.published
         ]
         version_data = [
             {
@@ -266,13 +262,13 @@ def create_app(
                     for player in version.reference_players
                 ],
             }
-            for version in catalog.versions
+            for version in catalog.published
         ]
         return TEMPLATES.TemplateResponse(
             request=request,
-            name="community.html",
+            name="benchmark.html",
             context={
-                "active": "community",
+                "active": "benchmark",
                 "versions": versions,
                 "players": [
                     {"id": player.id, "name": player.name} for player in store.players.list_all()
@@ -366,26 +362,26 @@ def create_app(
         )
         return {"matches": [public_match(record) for record in records]}
 
-    @app.post("/api/community/matches", status_code=202)
-    async def start_community_matches(
-        payload: CommunityMatchRequest,
+    @app.post("/api/benchmark/matches", status_code=202)
+    async def start_benchmark_matches(
+        payload: BenchmarkMatchRequest,
     ) -> dict[str, object]:
         try:
-            catalog.get(payload.public_rating_version)
+            catalog.require_published(payload.public_rating_version)
             candidate = store.players.get(payload.candidate_id)
             if candidate is None:
                 raise HTTPException(status_code=404, detail="AI Player 不存在。")
             if candidate.id in payload.reference_player_ids.values():
-                raise CommunityError("candidate AI Player cannot also be a reference AI Player")
-            local_version = community.ensure_local_reference_version(
+                raise BenchmarkError("candidate AI Player cannot also be a reference AI Player")
+            local_version = benchmark.ensure_local_reference_version(
                 store,
                 public_rating_version_id=payload.public_rating_version,
                 reference_player_ids=payload.reference_player_ids,
             )
-        except CommunityError as error:
+        except BenchmarkError as error:
             raise HTTPException(
                 status_code=422,
-                detail=f"无法开始社区对局：{localize_community_error(error)}",
+                detail=f"无法开始基准对局：{localize_benchmark_error(error)}",
             ) from None
         reference_records: list[PlayerRecord] = []
         for local_id in payload.reference_player_ids.values():
@@ -403,31 +399,6 @@ def create_app(
         return {
             "local_version_id": local_version.id,
             "matches": [public_match(record) for record in records],
-        }
-
-    @app.post("/api/community/submissions")
-    async def export_community_submission(
-        payload: CommunityExportRequest,
-    ) -> dict[str, object]:
-        try:
-            exported = community.export_submission(
-                store,
-                public_rating_version_id=payload.public_rating_version,
-                candidate_player_id=payload.candidate_id,
-                reference_player_ids=payload.reference_player_ids,
-                display_name=payload.display_name,
-                model_label=payload.model_label,
-                github_username=payload.github_username,
-            )
-        except CommunityError as error:
-            raise HTTPException(
-                status_code=422,
-                detail=f"无法导出贡献文件：{localize_community_error(error)}",
-            ) from None
-        return {
-            "path": exported.relative_path,
-            "filename": exported.filename,
-            "submission": exported.submission,
         }
 
     @app.post("/api/rating-versions", status_code=202)

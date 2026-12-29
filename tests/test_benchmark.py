@@ -1,21 +1,26 @@
 import json
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from darkboard.community import (
-    CommunityCatalog,
-    CommunityError,
-    CommunityErrorCode,
-    CommunityService,
+from darkboard.benchmark import (
+    BENCHMARK_SCHEMA_VERSION,
+    RESULT_SCHEMA_VERSION,
+    BenchmarkCatalog,
+    BenchmarkError,
+    BenchmarkErrorCode,
+    BenchmarkService,
     build_benchmark_version,
     game_fingerprint,
+    parse_result_path,
     verify_replayed_game,
 )
 from darkboard.domain import GameKind, Outcome, TerminationReason
 from darkboard.match import MatchEvent, MatchResult, MatchStatus
 from darkboard.storage.records import MatchOrigin, PlayerRecord
 from darkboard.store import Store
-from darkboard.web import localize_community_error
+from darkboard.web import localize_benchmark_error
 
 CHESS_WHITE_MATE = ("e2e4", "f7f6", "d2d4", "g7g5", "d1h5")
 CHESS_BLACK_MATE = ("f2f3", "e7e5", "g2g4", "d8h4")
@@ -99,7 +104,7 @@ def test_verify_replayed_game_uses_go_scoring_reason_and_max_plies() -> None:
         reason="move_limit",
         plies=600,
     )
-    with pytest.raises(CommunityError, match="exceeds move limit"):
+    with pytest.raises(BenchmarkError, match="exceeds move limit"):
         verify_replayed_game(
             "go",
             [*moves, "pass"],
@@ -109,9 +114,9 @@ def test_verify_replayed_game_uses_go_scoring_reason_and_max_plies() -> None:
         )
 
 
-def test_community_replay_rejects_go_positional_superko_repetition() -> None:
+def test_benchmark_replay_rejects_go_positional_superko_repetition() -> None:
     moves = ("c4", "d4", "e4", "c5", "d3", "e5", "pass", "d6", "d5", "d4")
-    with pytest.raises(CommunityError, match="illegal move at ply 10"):
+    with pytest.raises(BenchmarkError, match="illegal move at ply 10"):
         verify_replayed_game(
             "go",
             moves,
@@ -134,10 +139,12 @@ def test_freeze_reference_pool_anchors_average_at_1500() -> None:
 
 def test_frozen_benchmark_round_trips_through_catalog_payload() -> None:
     version = build_chess_version()
-    catalog = CommunityCatalog.from_dict({"schema_version": 1, "versions": [version.to_dict()]})
+    catalog = BenchmarkCatalog.from_dict({"schema_version": 2, "versions": [version.to_dict()]})
 
     loaded = catalog.get("chess-open-v1")
     assert loaded.id == version.id
+    assert loaded.archived is False
+    assert version.to_dict()["archived"] is False
     assert loaded.frozen_reference_ratings == version.frozen_reference_ratings
     assert loaded.reference_players == version.reference_players
     assert [game.to_dict() for game in loaded.calibration_games] == [
@@ -149,16 +156,16 @@ def test_catalog_rejects_tampered_frozen_ratings() -> None:
     payload = build_chess_version().to_dict()
     payload["frozen_reference_ratings"]["ref-a"] += 5.0
 
-    with pytest.raises(CommunityError, match="frozen"):
-        CommunityCatalog.from_dict({"schema_version": 1, "versions": [payload]})
+    with pytest.raises(BenchmarkError, match="frozen"):
+        BenchmarkCatalog.from_dict({"schema_version": 2, "versions": [payload]})
 
 
 def test_catalog_rejects_reference_pool_not_matching_game_kind_protocol() -> None:
     payload = build_chess_version().to_dict()
     payload["protocol_version"] = "darkboard-blind-xiangqi-v1"
 
-    with pytest.raises(CommunityError, match="protocol"):
-        CommunityCatalog.from_dict({"schema_version": 1, "versions": [payload]})
+    with pytest.raises(BenchmarkError, match="protocol"):
+        BenchmarkCatalog.from_dict({"schema_version": 2, "versions": [payload]})
 
 
 def test_catalog_rejects_illegal_calibration_move() -> None:
@@ -166,7 +173,7 @@ def test_catalog_rejects_illegal_calibration_move() -> None:
     games[0]["moves"] = ["e2e5", "e7e5"]
     games[0]["plies"] = 2
 
-    with pytest.raises(CommunityError):
+    with pytest.raises(BenchmarkError):
         build_chess_version(games=games)
 
 
@@ -174,26 +181,102 @@ def test_catalog_rejects_private_or_unknown_reference_config_fields() -> None:
     players = reference_players()
     players[0]["base_url"] = "http://127.0.0.1:9999/v1"
 
-    with pytest.raises(CommunityError, match="base_url"):
+    with pytest.raises(BenchmarkError, match="base_url"):
         build_chess_version(players=players)
 
 
 def test_catalog_requires_exactly_two_locked_reference_players() -> None:
-    with pytest.raises(CommunityError, match="two"):
+    with pytest.raises(BenchmarkError, match="two"):
         build_chess_version(players=reference_players()[:1])
 
 
+def test_build_benchmark_version_rejects_unreproducible_references() -> None:
+    players = reference_players()
+    players[0]["quantization"] = "unspecified"
+    with pytest.raises(BenchmarkError) as unspecified:
+        build_chess_version(players=players)
+    assert unspecified.value.code is BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE
+
+    players = reference_players()
+    players[1]["model"] = "cloud/glm-latest"
+    with pytest.raises(BenchmarkError) as latest:
+        build_chess_version(players=players)
+    assert latest.value.code is BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE
+
+    players = reference_players()
+    players[1]["model"] = "cloud/model-LATEST"
+    with pytest.raises(BenchmarkError) as latest_upper:
+        build_chess_version(players=players)
+    assert latest_upper.value.code is BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE
+
+
+def test_archived_version_skips_only_reproducibility_checks() -> None:
+    payload = build_chess_version().to_dict()
+    payload["archived"] = True
+    payload["reference_players"][0]["quantization"] = "unspecified"
+    payload["reference_players"][1]["model"] = "cloud/glm-latest"
+    catalog = BenchmarkCatalog.from_dict({"schema_version": 2, "versions": [payload]})
+    version = catalog.get("chess-open-v1")
+    assert version.archived is True
+    assert catalog.published == ()
+
+    payload["archived"] = "yes"
+    with pytest.raises(BenchmarkError, match="boolean"):
+        BenchmarkCatalog.from_dict({"schema_version": 2, "versions": [payload]})
+
+    payload["archived"] = True
+    payload["frozen_reference_ratings"]["ref-a"] += 5.0
+    with pytest.raises(BenchmarkError, match="frozen"):
+        BenchmarkCatalog.from_dict({"schema_version": 2, "versions": [payload]})
+
+
 def test_default_package_catalog_loads_without_errors() -> None:
-    catalog = CommunityCatalog.load_default()
+    catalog = BenchmarkCatalog.load_default()
     assert isinstance(catalog.versions, tuple)
 
 
+def test_default_package_catalog_is_schema_v2_with_all_sxzq3_versions_archived() -> None:
+    data_path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "darkboard"
+        / "benchmark_data"
+        / "benchmarks.json"
+    )
+    payload = json.loads(data_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == BENCHMARK_SCHEMA_VERSION == 2
+
+    catalog = BenchmarkCatalog.load_default()
+    assert [version.id for version in catalog.versions] == [
+        "chess-sxzq3-v1",
+        "xiangqi-sxzq3-v1",
+        "go-sxzq3-v1",
+    ]
+    assert all(version.archived for version in catalog.versions)
+    assert catalog.published == ()
+    with pytest.raises(BenchmarkError) as archived:
+        catalog.require_published("go-sxzq3-v1")
+    assert archived.value.code is BenchmarkErrorCode.ARCHIVED_VERSION
+    with pytest.raises(BenchmarkError) as unknown:
+        catalog.require_published("missing-version")
+    assert unknown.value.code is BenchmarkErrorCode.UNKNOWN_VERSION
+
+
+def test_archived_versions_keep_loading_with_unspecified_quantization() -> None:
+    catalog = BenchmarkCatalog.load_default()
+    version = catalog.get("chess-sxzq3-v1")
+    assert version.archived is True
+    assert all(player.quantization == "unspecified" for player in version.reference_players)
+    assert any(player.model.endswith("latest") for player in version.reference_players)
+
+
 def test_default_package_catalog_contains_official_go_benchmark() -> None:
-    catalog = CommunityCatalog.load_default()
+    catalog = BenchmarkCatalog.load_default()
     version = catalog.get("go-sxzq3-v1")
 
     assert version.game_kind is GameKind.GO
     assert version.protocol_version == "darkboard-blind-go-v1"
+    assert version.archived is True
     assert version.reference_ids == ("deepseek-v4.1-flash", "glm-5.3")
     assert {player.model for player in version.reference_players} == {
         "aliyun/deepseek-v4-flash",
@@ -228,19 +311,18 @@ def game_record(
     }
 
 
-def submission_service() -> CommunityService:
-    return CommunityService(
-        CommunityCatalog.from_dict(
-            {"schema_version": 1, "versions": [build_chess_version().to_dict()]}
+def benchmark_service() -> BenchmarkService:
+    return BenchmarkService(
+        BenchmarkCatalog.from_dict(
+            {"schema_version": 2, "versions": [build_chess_version().to_dict()]}
         )
     )
 
 
-def valid_submission() -> dict[str, object]:
+def valid_result() -> dict[str, object]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "display_name": "Alice Model",
-        "github_username": "Alice",
         "model_label": "Model One",
         "game_kind": "chess",
         "public_rating_version": "chess-open-v1",
@@ -254,73 +336,87 @@ def valid_submission() -> dict[str, object]:
     }
 
 
-def test_community_error_codes_drive_localized_messages() -> None:
-    service = submission_service()
-    relative = "submissions/Alice/model-one.json"
+def test_benchmark_error_codes_drive_localized_messages() -> None:
+    service = benchmark_service()
+    relative = "results/chess-open-v1/model-one.json"
 
-    forbidden = valid_submission()
+    forbidden = valid_result()
     forbidden["api_key"] = "sk-super-secret-value"
-    with pytest.raises(CommunityError) as forbidden_error:
-        service.validate_submission(forbidden, relative_path=relative)
-    assert forbidden_error.value.code is CommunityErrorCode.FORBIDDEN_FIELD
+    with pytest.raises(BenchmarkError) as forbidden_error:
+        service.validate_result(forbidden, relative_path=relative)
+    assert forbidden_error.value.code is BenchmarkErrorCode.FORBIDDEN_FIELD
     assert forbidden_error.value.subject == "api_key"
-    localized = localize_community_error(forbidden_error.value)
+    localized = localize_benchmark_error(forbidden_error.value)
     assert localized == "包含禁止或未知字段 api_key。"
     assert "sk-super-secret-value" not in localized
 
-    partial = valid_submission()
+    partial = valid_result()
     partial["games"] = partial["games"][:2]
-    with pytest.raises(CommunityError) as coverage_error:
-        service.validate_submission(partial, relative_path=relative)
-    assert coverage_error.value.code is CommunityErrorCode.MISSING_REFERENCE_COVERAGE
-    assert "Paired Match" in localize_community_error(coverage_error.value)
+    with pytest.raises(BenchmarkError) as coverage_error:
+        service.validate_result(partial, relative_path=relative)
+    assert coverage_error.value.code is BenchmarkErrorCode.MISSING_REFERENCE_COVERAGE
+    assert "Paired Match" in localize_benchmark_error(coverage_error.value)
 
-    bad_protocol = valid_submission()
+    bad_protocol = valid_result()
     bad_protocol["protocol_version"] = "darkboard-blind-xiangqi-v1"
-    with pytest.raises(CommunityError) as protocol_error:
-        service.validate_submission(bad_protocol, relative_path=relative)
-    assert protocol_error.value.code is CommunityErrorCode.PROTOCOL_MISMATCH
+    with pytest.raises(BenchmarkError) as protocol_error:
+        service.validate_result(bad_protocol, relative_path=relative)
+    assert protocol_error.value.code is BenchmarkErrorCode.PROTOCOL_MISMATCH
 
-    bad_kind = valid_submission()
+    bad_kind = valid_result()
     bad_kind["game_kind"] = "xiangqi"
-    with pytest.raises(CommunityError) as kind_error:
-        service.validate_submission(bad_kind, relative_path=relative)
-    assert kind_error.value.code is CommunityErrorCode.GAME_KIND_MISMATCH
+    with pytest.raises(BenchmarkError) as kind_error:
+        service.validate_result(bad_kind, relative_path=relative)
+    assert kind_error.value.code is BenchmarkErrorCode.GAME_KIND_MISMATCH
 
-    unknown_version = valid_submission()
+    unknown_version = valid_result()
     unknown_version["public_rating_version"] = "missing-version"
-    with pytest.raises(CommunityError) as version_error:
-        service.validate_submission(unknown_version, relative_path=relative)
-    assert version_error.value.code is CommunityErrorCode.UNKNOWN_VERSION
-    assert localize_community_error(version_error.value) == "未知的 Public Rating Version。"
+    with pytest.raises(BenchmarkError) as version_error:
+        service.validate_result(
+            unknown_version,
+            relative_path="results/missing-version/model-one.json",
+        )
+    assert version_error.value.code is BenchmarkErrorCode.UNKNOWN_VERSION
+    assert localize_benchmark_error(version_error.value) == "未知的 Public Rating Version。"
 
-    bad_schema = valid_submission()
-    bad_schema["schema_version"] = 2
-    with pytest.raises(CommunityError) as schema_error:
-        service.validate_submission(bad_schema, relative_path=relative)
-    assert schema_error.value.code is CommunityErrorCode.SCHEMA_VERSION
+    bad_schema = valid_result()
+    bad_schema["schema_version"] = 1
+    with pytest.raises(BenchmarkError) as schema_error:
+        service.validate_result(bad_schema, relative_path=relative)
+    assert schema_error.value.code is BenchmarkErrorCode.SCHEMA_VERSION
 
-    ownership = valid_submission()
-    ownership["github_username"] = "Bob"
-    with pytest.raises(CommunityError) as ownership_error:
-        service.validate_submission(ownership, relative_path=relative)
-    assert ownership_error.value.code is CommunityErrorCode.SUBMISSION_OWNERSHIP
-
-    assert CommunityError("generic").code is CommunityErrorCode.INVALID_DATA
+    archived_catalog = BenchmarkCatalog.from_dict(
+        {
+            "schema_version": 2,
+            "versions": [{**build_chess_version("chess-archived-v1").to_dict(), "archived": True}],
+        }
+    )
+    with pytest.raises(BenchmarkError) as archived_error:
+        archived_catalog.require_published("chess-archived-v1")
+    assert archived_error.value.code is BenchmarkErrorCode.ARCHIVED_VERSION
     assert (
-        localize_community_error(CommunityError("generic")) == "提交数据或本地配置不符合社区规则。"
+        localize_benchmark_error(archived_error.value)
+        == "该 Public Rating Version 已归档，不能用于基准对局或成绩发布。"
+    )
+
+    assert BenchmarkError("generic").code is BenchmarkErrorCode.INVALID_DATA
+    assert (
+        localize_benchmark_error(BenchmarkError("generic")) == "结果数据或本地配置不符合基准规则。"
+    )
+    assert (
+        localize_benchmark_error(BenchmarkError("x", BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE))
+        == "参考模型必须写明量化规格，且不能使用 latest 浮动别名。"
     )
 
 
-def test_valid_submission_is_recomputed_against_frozen_references() -> None:
-    service = submission_service()
-    validated = service.validate_submission(
-        valid_submission(), relative_path="submissions/Alice/model-one.json"
+def test_valid_result_is_recomputed_against_frozen_references() -> None:
+    service = benchmark_service()
+    validated = service.validate_result(
+        valid_result(), relative_path="results/chess-open-v1/model-one.json"
     )
 
-    assert validated.owner == "Alice"
     assert validated.model_slug == "model-one"
-    assert validated.candidate_id == "Alice/model-one"
+    assert validated.candidate_id == "chess-open-v1/model-one"
     assert validated.benchmark.id == "chess-open-v1"
     assert validated.estimate.effective_games == 4
     assert validated.estimate.duplicate_games == 0
@@ -333,16 +429,16 @@ def test_valid_submission_is_recomputed_against_frozen_references() -> None:
     "forbidden",
     ["base_url", "api_key", "provider", "temperature", "max_tokens", "script", "dialogue"],
 )
-def test_submission_rejects_forbidden_top_level_fields_without_echoing_values(
+def test_result_rejects_forbidden_top_level_fields_without_echoing_values(
     forbidden: str,
 ) -> None:
-    payload = valid_submission()
+    payload = valid_result()
     secret = "sk-super-secret-value"
     payload[forbidden] = secret
 
-    with pytest.raises(CommunityError) as excinfo:
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError) as excinfo:
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
     message = str(excinfo.value)
@@ -350,116 +446,164 @@ def test_submission_rejects_forbidden_top_level_fields_without_echoing_values(
     assert secret not in message
 
 
-def test_submission_rejects_unknown_game_fields() -> None:
-    payload = valid_submission()
+def test_result_rejects_unknown_game_fields() -> None:
+    payload = valid_result()
     payload["games"][0]["local_player_id"] = "local-secret-id"
 
-    with pytest.raises(CommunityError, match="local_player_id"):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError, match="local_player_id"):
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
 
-def test_submission_path_enforces_github_owner_directory() -> None:
-    payload = valid_submission()
-    payload["github_username"] = "Alice"
-
-    with pytest.raises(CommunityError, match="owner|directory|username"):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Bob/model-one.json"
-        )
-
-
-def test_submission_path_rejects_traversal_and_bad_slugs() -> None:
-    service = submission_service()
+def test_parse_result_path_accepts_results_layout() -> None:
+    assert parse_result_path("results/chess-open-v1/model-one.json") == (
+        "chess-open-v1",
+        "model-one",
+    )
     for path in (
-        "submissions/Alice/../Bob/model-one.json",
-        "submissions/Alice/Model One.json",
-        "submissions/Alice/model-one.txt",
-        "other/Alice/model-one.json",
+        "submissions/Alice/model-one.json",
+        "results/model-one.json",
+        "results/chess-open-v1/nested/model-one.json",
+        "results/chess-open-v1/model-one.txt",
+        "results/chess-open-v1/Model One.json",
+        "results/Chess Open/model-one.json",
+        "results/chess-open-v1/../model-one.json",
     ):
-        with pytest.raises(CommunityError):
-            service.validate_submission(valid_submission(), relative_path=path)
+        with pytest.raises(BenchmarkError) as error:
+            parse_result_path(path)
+        assert error.value.code is BenchmarkErrorCode.INVALID_DATA
 
 
-def test_submission_rejects_illegal_move_sequence() -> None:
-    payload = valid_submission()
+def test_result_path_rejects_traversal_and_bad_slugs() -> None:
+    service = benchmark_service()
+    for path in (
+        "results/chess-open-v1/../model-one.json",
+        "results/chess-open-v1/Model One.json",
+        "results/chess-open-v1/model-one.txt",
+        "other/chess-open-v1/model-one.json",
+    ):
+        with pytest.raises(BenchmarkError):
+            service.validate_result(valid_result(), relative_path=path)
+
+
+def test_result_rejects_github_username_as_forbidden_field() -> None:
+    payload = valid_result()
+    payload["github_username"] = "Alice"
+    with pytest.raises(BenchmarkError) as error:
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
+        )
+    assert error.value.code is BenchmarkErrorCode.FORBIDDEN_FIELD
+    assert error.value.subject == "github_username"
+
+
+def test_archived_version_results_validate_and_stay_hidden(tmp_path) -> None:
+    catalog = BenchmarkCatalog.from_dict(
+        {
+            "schema_version": 2,
+            "versions": [{**build_chess_version().to_dict(), "archived": True}],
+        }
+    )
+    service = BenchmarkService(catalog)
+    validated = service.validate_result(
+        valid_result(), relative_path="results/chess-open-v1/model-one.json"
+    )
+    assert validated.candidate_id == "chess-open-v1/model-one"
+    leaderboard = service.build_leaderboard([validated])
+    assert json.loads(json.dumps(leaderboard))["game_kinds"] == []
+
+    repo = tmp_path / "repo"
+    write_result(repo, "results/chess-open-v1/model-one.json", valid_result())
+    site = service.generate_site(repo, tmp_path / "site")
+    assert "chess-open-v1" not in site.index_path.read_text(encoding="utf-8")
+
+
+def test_result_rejects_illegal_move_sequence() -> None:
+    payload = valid_result()
     payload["games"][0] = game_record("p1", "white", "ref-a", "white_win", "checkmate", ("e2e5",))
 
-    with pytest.raises(CommunityError, match="illegal|ply"):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError, match="illegal|ply"):
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
 
-def test_submission_rejects_result_not_matching_replayed_game() -> None:
-    payload = valid_submission()
+def test_result_rejects_result_not_matching_replayed_game() -> None:
+    payload = valid_result()
     payload["games"][0]["outcome"] = "black_win"
 
-    with pytest.raises(CommunityError, match="outcome|result"):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError, match="outcome|result"):
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
 
-def test_submission_rejects_plies_and_fingerprint_mismatch() -> None:
-    payload = valid_submission()
+def test_result_rejects_plies_and_fingerprint_mismatch() -> None:
+    payload = valid_result()
     payload["games"][0]["plies"] = 99
-    with pytest.raises(CommunityError):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError):
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
-    payload = valid_submission()
+    payload = valid_result()
     payload["games"][0]["fingerprint"] = "0" * 64
-    with pytest.raises(CommunityError, match="fingerprint"):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError, match="fingerprint"):
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
 
-def test_submission_requires_paired_match_coverage_for_every_reference() -> None:
-    payload = valid_submission()
+def test_result_requires_paired_match_coverage_for_every_reference() -> None:
+    payload = valid_result()
     payload["games"] = [game for game in payload["games"] if game["reference_id"] == "ref-a"]
 
-    with pytest.raises(CommunityError, match="reference|cover|Paired"):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError, match="reference|cover|Paired"):
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
 
-def test_submission_rejects_pair_without_colour_swap() -> None:
-    payload = valid_submission()
+def test_result_rejects_pair_without_colour_swap() -> None:
+    payload = valid_result()
     payload["games"][1] = game_record(
         "p1", "white", "ref-a", "white_win", "checkmate", CHESS_WHITE_MATE
     )
 
-    with pytest.raises(CommunityError, match="pair|colour|color"):
-        submission_service().validate_submission(
-            payload, relative_path="submissions/Alice/model-one.json"
+    with pytest.raises(BenchmarkError, match="pair|colour|color"):
+        benchmark_service().validate_result(
+            payload, relative_path="results/chess-open-v1/model-one.json"
         )
 
 
-def test_submission_rejects_wrong_benchmark_protocol_and_version() -> None:
-    service = submission_service()
-    payload = valid_submission()
+def test_result_rejects_wrong_benchmark_protocol_and_version() -> None:
+    service = benchmark_service()
+    payload = valid_result()
     payload["game_kind"] = "xiangqi"
-    with pytest.raises(CommunityError):
-        service.validate_submission(payload, relative_path="submissions/Alice/model-one.json")
+    with pytest.raises(BenchmarkError):
+        service.validate_result(payload, relative_path="results/chess-open-v1/model-one.json")
 
-    payload = valid_submission()
+    payload = valid_result()
     payload["protocol_version"] = "darkboard-blind-xiangqi-v1"
-    with pytest.raises(CommunityError, match="protocol"):
-        service.validate_submission(payload, relative_path="submissions/Alice/model-one.json")
+    with pytest.raises(BenchmarkError, match="protocol"):
+        service.validate_result(payload, relative_path="results/chess-open-v1/model-one.json")
 
-    payload = valid_submission()
+    payload = valid_result()
     payload["public_rating_version"] = "missing-version"
-    with pytest.raises(CommunityError, match="version"):
-        service.validate_submission(payload, relative_path="submissions/Alice/model-one.json")
+    with pytest.raises(BenchmarkError) as version_error:
+        service.validate_result(payload, relative_path="results/chess-open-v1/model-one.json")
+    assert version_error.value.code is BenchmarkErrorCode.INVALID_DATA
+
+    payload = valid_result()
+    payload["public_rating_version"] = "other-version"
+    with pytest.raises(BenchmarkError, match="path"):
+        service.validate_result(payload, relative_path="results/chess-open-v1/model-one.json")
+    assert payload["public_rating_version"] == "other-version"
 
 
-def test_submission_duplicate_games_count_once_but_are_reported() -> None:
-    payload = valid_submission()
+def test_result_duplicate_games_count_once_but_are_reported() -> None:
+    payload = valid_result()
     for original_pair, new_pair in (("p2", "p2-copy"),):
         copies = []
         for game in payload["games"]:
@@ -469,16 +613,16 @@ def test_submission_duplicate_games_count_once_but_are_reported() -> None:
                 copies.append(copied)
         payload["games"] = [*payload["games"], *copies]
 
-    validated = submission_service().validate_submission(
-        payload, relative_path="submissions/Alice/model-one.json"
+    validated = benchmark_service().validate_result(
+        payload, relative_path="results/chess-open-v1/model-one.json"
     )
 
     assert validated.estimate.effective_games == 4
     assert validated.estimate.duplicate_games == 2
 
 
-def test_submission_game_order_does_not_change_rating_or_confidence_interval() -> None:
-    payload = valid_submission()
+def test_result_game_order_does_not_change_rating_or_confidence_interval() -> None:
+    payload = valid_result()
     copies = []
     for game in payload["games"]:
         if game["pair_id"] == "p2":
@@ -486,13 +630,13 @@ def test_submission_game_order_does_not_change_rating_or_confidence_interval() -
             copied["pair_id"] = "p2-copy"
             copies.append(copied)
     payload["games"] = [*payload["games"], *copies]
-    service = submission_service()
-    forward = service.validate_submission(
-        payload, relative_path="submissions/Alice/model-one.json"
+    service = benchmark_service()
+    forward = service.validate_result(
+        payload, relative_path="results/chess-open-v1/model-one.json"
     ).estimate
     payload["games"] = list(reversed(payload["games"]))
-    backward = service.validate_submission(
-        payload, relative_path="submissions/Alice/model-one.json"
+    backward = service.validate_result(
+        payload, relative_path="results/chess-open-v1/model-one.json"
     ).estimate
 
     assert forward.rating == backward.rating
@@ -620,7 +764,7 @@ def reference_fixture(store: Store) -> tuple[PlayerRecord, PlayerRecord]:
     return ref_a, ref_b
 
 
-def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
+def test_export_result_filters_to_candidate_reference_pairs_and_sanitizes(
     tmp_path,
 ) -> None:
     store = Store(tmp_path / "var")
@@ -628,14 +772,14 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
         ref_a, ref_b = reference_fixture(store)
         candidate = make_player(store, "Candidate")
         unrelated = make_player(store, "Unrelated")
-        service = submission_service()
+        service = benchmark_service()
         bindings = {"ref-a": ref_a.id, "ref-b": ref_b.id}
         local_version = service.ensure_local_reference_version(
             store,
             public_rating_version_id="chess-open-v1",
             reference_player_ids=bindings,
         )
-        community_origin = MatchOrigin.candidate(
+        benchmark_origin = MatchOrigin.candidate(
             local_version.id, "batch-chess", game_kind=GameKind.CHESS
         )
 
@@ -650,7 +794,7 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             candidate_black_moves=CHESS_BLACK_MATE,
             candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
-            origin=community_origin,
+            origin=benchmark_origin,
         )
         record_pair(
             store,
@@ -663,7 +807,7 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             candidate_black_moves=CHESS_WHITE_MATE,
             candidate_black_outcome="white_win",
             candidate_black_reason="checkmate",
-            origin=community_origin,
+            origin=benchmark_origin,
         )
         # Excluded: ordinary free match between candidate and bound reference.
         record_pair(
@@ -704,7 +848,7 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
         )
-        # Excluded: incomplete community pair (only one completed game vs ref-a).
+        # Excluded: incomplete benchmark pair (only one completed game vs ref-a).
         record_match(
             store,
             pair_id="pair-incomplete",
@@ -713,7 +857,7 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             moves=CHESS_WHITE_MATE,
             outcome="white_win",
             reason="checkmate",
-            origin=community_origin,
+            origin=benchmark_origin,
         )
         # Excluded: wrong Game Kind.
         record_pair(
@@ -730,24 +874,25 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             game_kind=GameKind.XIANGQI,
         )
 
-        exported = service.export_submission(
+        exported = service.export_result(
             store,
             public_rating_version_id="chess-open-v1",
             candidate_player_id=candidate.id,
             reference_player_ids=bindings,
             display_name="Alice Model",
             model_label="Model One",
-            github_username="Alice",
         )
 
-        assert exported.relative_path == "submissions/Alice/model-one.json"
+        assert exported.relative_path == "results/chess-open-v1/model-one.json"
         assert exported.filename == "model-one.json"
-        assert len(exported.submission["games"]) == 4
-        assert {game["pair_id"] for game in exported.submission["games"]} == {
+        assert exported.payload["schema_version"] == RESULT_SCHEMA_VERSION == 2
+        assert "github_username" not in exported.payload
+        assert len(exported.payload["games"]) == 4
+        assert {game["pair_id"] for game in exported.payload["games"]} == {
             "pair-a",
             "pair-b",
         }
-        serialized = json.dumps(exported.submission, ensure_ascii=False)
+        serialized = json.dumps(exported.payload, ensure_ascii=False)
         for forbidden in (
             "secret-local-endpoint",
             "private-candidate-model",
@@ -763,25 +908,25 @@ def test_export_submission_filters_to_candidate_reference_pairs_and_sanitizes(
             "max_tokens",
         ):
             assert forbidden not in serialized
-        assert exported.validated.estimate.effective_games == 4
-        assert exported.validated.estimate.duplicate_games == 0
+        assert exported.result.estimate.effective_games == 4
+        assert exported.result.estimate.duplicate_games == 0
     finally:
         store.close()
 
 
-def test_export_submission_rejects_incomplete_reference_coverage(tmp_path) -> None:
+def test_export_result_rejects_incomplete_reference_coverage(tmp_path) -> None:
     store = Store(tmp_path / "var")
     try:
         ref_a, ref_b = reference_fixture(store)
         candidate = make_player(store, "Candidate")
-        service = submission_service()
+        service = benchmark_service()
         bindings = {"ref-a": ref_a.id, "ref-b": ref_b.id}
         local_version = service.ensure_local_reference_version(
             store,
             public_rating_version_id="chess-open-v1",
             reference_player_ids=bindings,
         )
-        community_origin = MatchOrigin.candidate(
+        benchmark_origin = MatchOrigin.candidate(
             local_version.id, "batch-chess", game_kind=GameKind.CHESS
         )
         record_pair(
@@ -795,9 +940,9 @@ def test_export_submission_rejects_incomplete_reference_coverage(tmp_path) -> No
             candidate_black_moves=CHESS_BLACK_MATE,
             candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
-            origin=community_origin,
+            origin=benchmark_origin,
         )
-        # Ordinary free match against ref-b must not satisfy community coverage.
+        # Ordinary free match against ref-b must not satisfy benchmark coverage.
         record_pair(
             store,
             pair_id="pair-b-free",
@@ -810,15 +955,14 @@ def test_export_submission_rejects_incomplete_reference_coverage(tmp_path) -> No
             candidate_black_outcome="white_win",
             candidate_black_reason="checkmate",
         )
-        with pytest.raises(CommunityError, match="reference|Paired|cover"):
-            service.export_submission(
+        with pytest.raises(BenchmarkError, match="reference|Paired|cover"):
+            service.export_result(
                 store,
                 public_rating_version_id="chess-open-v1",
                 candidate_player_id=candidate.id,
                 reference_player_ids=bindings,
                 display_name="Alice Model",
                 model_label="Model One",
-                github_username="Alice",
             )
     finally:
         store.close()
@@ -916,10 +1060,10 @@ def build_go_version(version_id: str = "go-open-v1"):
     )
 
 
-def multi_catalog() -> CommunityCatalog:
-    return CommunityCatalog.from_dict(
+def multi_catalog() -> BenchmarkCatalog:
+    return BenchmarkCatalog.from_dict(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "versions": [
                 build_chess_version().to_dict(),
                 build_xiangqi_version().to_dict(),
@@ -929,11 +1073,10 @@ def multi_catalog() -> CommunityCatalog:
     )
 
 
-def xiangqi_submission(owner: str = "Alice", model_label: str = "Xiangqi One") -> dict[str, object]:
+def xiangqi_result(owner: str = "Alice", model_label: str = "Xiangqi One") -> dict[str, object]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "display_name": f"{owner} Xiangqi",
-        "github_username": owner,
         "model_label": model_label,
         "game_kind": "xiangqi",
         "public_rating_version": "xiangqi-open-v1",
@@ -947,11 +1090,10 @@ def xiangqi_submission(owner: str = "Alice", model_label: str = "Xiangqi One") -
     }
 
 
-def go_submission(owner: str = "Alice", model_label: str = "Go One") -> dict[str, object]:
+def go_result(owner: str = "Alice", model_label: str = "Go One") -> dict[str, object]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "display_name": f"{owner} Go",
-        "github_username": owner,
         "model_label": model_label,
         "game_kind": "go",
         "public_rating_version": "go-open-v1",
@@ -965,16 +1107,14 @@ def go_submission(owner: str = "Alice", model_label: str = "Go One") -> dict[str
     }
 
 
-def test_go_benchmark_and_submission_replay_pass_scoring_moves() -> None:
+def test_go_benchmark_and_result_replay_pass_scoring_moves() -> None:
     version = build_go_version()
     assert version.game_kind is GameKind.GO
     assert version.protocol_version == "darkboard-blind-go-v1"
     assert sum(version.frozen_reference_ratings.values()) / 2 == pytest.approx(1500.0)
 
-    service = CommunityService(multi_catalog())
-    validated = service.validate_submission(
-        go_submission(), relative_path="submissions/Alice/go-one.json"
-    )
+    service = BenchmarkService(multi_catalog())
+    validated = service.validate_result(go_result(), relative_path="results/go-open-v1/go-one.json")
     assert validated.benchmark.id == "go-open-v1"
     assert validated.estimate.effective_games == 4
     assert validated.estimate.duplicate_games == 0
@@ -982,12 +1122,12 @@ def test_go_benchmark_and_submission_replay_pass_scoring_moves() -> None:
     assert validated.estimate.ci_low is not None
     assert validated.estimate.ci_high is not None
 
-    tampered = go_submission()
+    tampered = go_result()
     tampered["games"][0]["outcome"] = "white_win"
-    with pytest.raises(CommunityError, match="outcome|reason"):
-        service.validate_submission(tampered, relative_path="submissions/Alice/go-one.json")
+    with pytest.raises(BenchmarkError, match="outcome|reason"):
+        service.validate_result(tampered, relative_path="results/go-open-v1/go-one.json")
 
-    with pytest.raises(CommunityError):
+    with pytest.raises(BenchmarkError):
         build_benchmark_version(
             id="bad-go",
             game_kind="go",
@@ -1006,14 +1146,14 @@ def test_go_benchmark_and_submission_replay_pass_scoring_moves() -> None:
         )
 
 
-def test_export_submission_for_go_replays_scoring_and_sanitizes(tmp_path) -> None:
+def test_export_result_for_go_replays_scoring_and_sanitizes(tmp_path) -> None:
     store = Store(tmp_path / "var")
     try:
         ref_a, ref_b = reference_fixture(store)
         candidate = make_player(store, "Go Candidate")
-        service = CommunityService(
-            CommunityCatalog.from_dict(
-                {"schema_version": 1, "versions": [build_go_version().to_dict()]}
+        service = BenchmarkService(
+            BenchmarkCatalog.from_dict(
+                {"schema_version": 2, "versions": [build_go_version().to_dict()]}
             )
         )
         bindings = {"ref-a": ref_a.id, "ref-b": ref_b.id}
@@ -1052,17 +1192,16 @@ def test_export_submission_for_go_replays_scoring_and_sanitizes(tmp_path) -> Non
             origin=origin,
         )
 
-        exported = service.export_submission(
+        exported = service.export_result(
             store,
             public_rating_version_id="go-open-v1",
             candidate_player_id=candidate.id,
             reference_player_ids=bindings,
             display_name="Alice Go",
             model_label="Go One",
-            github_username="Alice",
         )
-        assert exported.relative_path == "submissions/Alice/go-one.json"
-        payload = exported.submission
+        assert exported.relative_path == "results/go-open-v1/go-one.json"
+        payload = exported.payload
         assert payload["game_kind"] == "go"
         assert payload["public_rating_version"] == "go-open-v1"
         assert payload["protocol_version"] == "darkboard-blind-go-v1"
@@ -1076,102 +1215,63 @@ def test_export_submission_for_go_replays_scoring_and_sanitizes(tmp_path) -> Non
         store.close()
 
 
-def write_submission(root, relative_path: str, payload: dict[str, object]) -> None:
+def write_result(root, relative_path: str, payload: dict[str, object]) -> None:
     target = root / relative_path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
-def test_repository_validation_enforces_author_directory_and_reads_tree(tmp_path) -> None:
-    service = CommunityService(multi_catalog())
+def test_validate_results_reads_results_tree(tmp_path) -> None:
+    service = BenchmarkService(multi_catalog())
     repo = tmp_path / "repo"
-    write_submission(repo, "submissions/Alice/model-one.json", valid_submission())
+    assert service.validate_results(repo) == []
+    write_result(repo, "results/chess-open-v1/model-one.json", valid_result())
+    (repo / "results" / ".gitkeep").write_text("", encoding="utf-8")
 
-    validated = service.validate_repository(repo)
-    assert [item.candidate_id for item in validated] == ["Alice/model-one"]
-
-    assert (
-        len(
-            service.validate_pr_changes(
-                repo,
-                changed_paths=["submissions/Alice/model-one.json"],
-                pr_author="Alice",
-            )
-        )
-        == 1
-    )
-    with pytest.raises(CommunityError, match="author|directory|own"):
-        service.validate_pr_changes(
-            repo,
-            changed_paths=["submissions/Alice/model-one.json"],
-            pr_author="Bob",
-        )
-    with pytest.raises(CommunityError):
-        service.validate_pr_changes(
-            repo,
-            changed_paths=["README.md"],
-            pr_author="Alice",
-        )
-    with pytest.raises(CommunityError):
-        service.validate_pr_changes(
-            repo,
-            changed_paths=["submissions/Alice/missing.json"],
-            pr_author="Alice",
-        )
+    validated = service.validate_results(repo)
+    assert [item.candidate_id for item in validated] == ["chess-open-v1/model-one"]
 
 
-def test_repository_validation_rejects_duplicate_json_keys_and_non_submission_files(
-    tmp_path,
-) -> None:
-    service = CommunityService(multi_catalog())
+def test_validate_results_rejects_unexpected_files(tmp_path) -> None:
+    service = BenchmarkService(multi_catalog())
     repo = tmp_path / "repo"
-    target = repo / "submissions/Alice/model-one.json"
+    write_result(repo, "results/chess-open-v1/model-one.json", valid_result())
+    (repo / "results" / "notes.txt").write_text("stray", encoding="utf-8")
+    with pytest.raises(BenchmarkError):
+        service.validate_results(repo)
+
+
+def test_validate_results_rejects_duplicate_json_keys_and_bad_paths(tmp_path) -> None:
+    service = BenchmarkService(multi_catalog())
+    repo = tmp_path / "repo"
+    target = repo / "results/chess-open-v1/model-one.json"
     target.parent.mkdir(parents=True)
-    target.write_text('{"schema_version": 1, "schema_version": 1}', encoding="utf-8")
-    with pytest.raises(CommunityError, match="duplicate"):
-        service.validate_repository(repo)
+    target.write_text('{"schema_version": 2, "schema_version": 1}', encoding="utf-8")
+    with pytest.raises(BenchmarkError, match="duplicate"):
+        service.validate_results(repo)
 
     repo2 = tmp_path / "repo2"
-    other = repo2 / "submissions/Alice/notes.txt"
-    other.parent.mkdir(parents=True)
-    other.write_text("secret-note", encoding="utf-8")
-    with pytest.raises(CommunityError):
-        service.validate_repository(repo2)
+    invalid = repo2 / "results" / "model-one.json"
+    invalid.parent.mkdir(parents=True)
+    invalid.write_text(json.dumps(valid_result()), encoding="utf-8")
+    with pytest.raises(BenchmarkError):
+        service.validate_results(repo2)
 
 
-def test_validate_pr_changes_rejects_modifying_other_authors_existing_submission(
+def test_leaderboard_isolates_kinds_versions_and_keeps_results_separate(
     tmp_path,
 ) -> None:
-    service = CommunityService(multi_catalog())
+    service = BenchmarkService(multi_catalog())
     repo = tmp_path / "repo"
-    write_submission(repo, "submissions/Alice/model-one.json", valid_submission())
-    bob_payload = valid_submission()
-    bob_payload["github_username"] = "Bob"
+    write_result(repo, "results/chess-open-v1/model-one.json", valid_result())
+    write_result(repo, "results/xiangqi-open-v1/xiangqi-one.json", xiangqi_result())
+    write_result(repo, "results/go-open-v1/go-one.json", go_result())
+    bob_payload = valid_result()
     bob_payload["display_name"] = "Bob Model"
-    write_submission(repo, "submissions/Bob/model-one.json", bob_payload)
+    bob_payload["model_label"] = "Model Two"
+    write_result(repo, "results/chess-open-v1/model-two.json", bob_payload)
 
-    with pytest.raises(CommunityError, match="author|directory|own"):
-        service.validate_pr_changes(
-            repo,
-            changed_paths=["submissions/Bob/model-one.json"],
-            pr_author="Alice",
-        )
-
-
-def test_leaderboard_isolates_kinds_versions_and_keeps_submissions_separate(
-    tmp_path,
-) -> None:
-    service = CommunityService(multi_catalog())
-    repo = tmp_path / "repo"
-    write_submission(repo, "submissions/Alice/model-one.json", valid_submission())
-    write_submission(repo, "submissions/Alice/xiangqi-one.json", xiangqi_submission())
-    write_submission(repo, "submissions/Alice/go-one.json", go_submission())
-    bob_payload = valid_submission()
-    bob_payload["github_username"] = "Bob"
-    bob_payload["display_name"] = "Bob Model"
-    write_submission(repo, "submissions/Bob/model-one.json", bob_payload)
-
-    validated = service.validate_repository(repo)
+    validated = service.validate_results(repo)
     leaderboard = service.build_leaderboard(validated)
     board_json = json.dumps(leaderboard, ensure_ascii=False, sort_keys=True)
 
@@ -1186,23 +1286,41 @@ def test_leaderboard_isolates_kinds_versions_and_keeps_submissions_separate(
         build_chess_version().frozen_reference_ratings.values()
     )
     assert len(chess["candidates"]) == 2
-    assert {row["owner"] for row in chess["candidates"]} == {"Alice", "Bob"}
-    assert {row["model_label"] for row in chess["candidates"]} == {"Model One"}
+    assert {row["candidate_id"] for row in chess["candidates"]} == {
+        "chess-open-v1/model-one",
+        "chess-open-v1/model-two",
+    }
+    assert {row["model_label"] for row in chess["candidates"]} == {"Model One", "Model Two"}
+    assert {row["model_slug"] for row in chess["candidates"]} == {"model-one", "model-two"}
+    expected_keys = {
+        "model_slug",
+        "candidate_id",
+        "display_name",
+        "model_label",
+        "rating",
+        "ci_low",
+        "ci_high",
+        "effective_games",
+        "duplicate_games",
+    }
     for row in chess["candidates"]:
+        assert set(row) == expected_keys
         assert row["effective_games"] == 4
         assert row["rating"] is not None
+        assert "owner" not in row
+        assert "github_username" not in row
         assert "base_url" not in row
     xq_versions = {entry["id"]: entry for entry in kinds["xiangqi"]["versions"]}
     assert set(xq_versions) == {"xiangqi-open-v1"}
     xq = xq_versions["xiangqi-open-v1"]
     assert len(xq["candidates"]) == 1
-    assert xq["candidates"][0]["owner"] == "Alice"
+    assert xq["candidates"][0]["candidate_id"] == "xiangqi-open-v1/xiangqi-one"
     go_versions = {entry["id"]: entry for entry in kinds["go"]["versions"]}
     assert set(go_versions) == {"go-open-v1"}
     go = go_versions["go-open-v1"]
     assert len(go["reference_anchors"]) == 2
     assert len(go["candidates"]) == 1
-    assert go["candidates"][0]["owner"] == "Alice"
+    assert go["candidates"][0]["candidate_id"] == "go-open-v1/go-one"
     assert go["candidates"][0]["model_label"] == "Go One"
     assert go["candidates"][0]["effective_games"] == 4
     assert go["candidates"][0]["rating"] is not None
@@ -1213,11 +1331,11 @@ def test_leaderboard_isolates_kinds_versions_and_keeps_submissions_separate(
 
 
 def test_generate_site_writes_html_and_json_without_private_fields(tmp_path) -> None:
-    service = CommunityService(multi_catalog())
+    service = BenchmarkService(multi_catalog())
     repo = tmp_path / "repo"
-    write_submission(repo, "submissions/Alice/model-one.json", valid_submission())
-    write_submission(repo, "submissions/Alice/xiangqi-one.json", xiangqi_submission())
-    write_submission(repo, "submissions/Alice/go-one.json", go_submission())
+    write_result(repo, "results/chess-open-v1/model-one.json", valid_result())
+    write_result(repo, "results/xiangqi-open-v1/xiangqi-one.json", xiangqi_result())
+    write_result(repo, "results/go-open-v1/go-one.json", go_result())
 
     output = tmp_path / "site"
     result = service.generate_site(repo, output)
@@ -1230,6 +1348,9 @@ def test_generate_site_writes_html_and_json_without_private_fields(tmp_path) -> 
     assert "Xiangqi One" in html
     assert "Go One" in html
     assert "Alice" in html
+    assert "DARKBOARD BENCHMARK LEADERBOARD" in html
+    assert "暗弈 · 排行榜" in html
+    assert "GitHub" not in html
     assert "国际象棋" in html
     assert "中国象棋" in html
     assert "围棋" in html
@@ -1238,6 +1359,57 @@ def test_generate_site_writes_html_and_json_without_private_fields(tmp_path) -> 
     assert "base_url" not in html
     assert "api_key" not in html
     assert data["game_kinds"]
+
+
+def test_generate_site_excludes_archived_versions(tmp_path) -> None:
+    catalog = BenchmarkCatalog.from_dict(
+        {
+            "schema_version": 2,
+            "versions": [
+                {**build_chess_version("chess-archived-v1").to_dict(), "archived": True},
+                build_chess_version("chess-open-v1").to_dict(),
+            ],
+        }
+    )
+    service = BenchmarkService(catalog)
+    repo = tmp_path / "repo"
+    write_result(repo, "results/chess-open-v1/model-one.json", valid_result())
+
+    leaderboard = service.build_leaderboard(service.validate_results(repo))
+    assert "chess-open-v1" in json.dumps(leaderboard, ensure_ascii=False)
+    assert "chess-archived-v1" not in json.dumps(leaderboard, ensure_ascii=False)
+
+    site = service.generate_site(repo, tmp_path / "site")
+    assert "chess-archived-v1" not in site.index_path.read_text(encoding="utf-8")
+    assert "chess-archived-v1" not in site.json_path.read_text(encoding="utf-8")
+
+
+def test_leaderboard_ignores_results_for_archived_or_unknown_versions(tmp_path) -> None:
+    catalog = BenchmarkCatalog.from_dict(
+        {
+            "schema_version": 2,
+            "versions": [
+                {**build_chess_version("chess-archived-v1").to_dict(), "archived": True},
+                build_chess_version("chess-open-v1").to_dict(),
+            ],
+        }
+    )
+    service = BenchmarkService(catalog)
+    repo = tmp_path / "repo"
+    write_result(repo, "results/chess-open-v1/model-one.json", valid_result())
+    validated = service.validate_results(repo)[0]
+
+    archived_version = replace(build_chess_version("chess-archived-v1"), archived=True)
+    leaderboard = service.build_leaderboard([replace(validated, benchmark=archived_version)])
+    payload = json.loads(json.dumps(leaderboard))
+    versions = [version for kind in payload["game_kinds"] for version in kind["versions"]]
+    assert [version["id"] for version in versions] == ["chess-open-v1"]
+    assert versions[0]["candidates"] == []
+
+    unknown_version = replace(archived_version, id="missing-version")
+    with pytest.raises(BenchmarkError) as unknown:
+        service.build_leaderboard([replace(validated, benchmark=unknown_version)])
+    assert unknown.value.code is BenchmarkErrorCode.UNKNOWN_VERSION
 
 
 def test_freeze_benchmark_from_local_calibration_paired_match(tmp_path) -> None:
@@ -1256,7 +1428,7 @@ def test_freeze_benchmark_from_local_calibration_paired_match(tmp_path) -> None:
             candidate_black_outcome="black_win",
             candidate_black_reason="checkmate",
         )
-        frozen = submission_service().freeze_benchmark_from_store(
+        frozen = benchmark_service().freeze_benchmark_from_store(
             store,
             version_id="chess-open-v1",
             game_kind="chess",
@@ -1266,38 +1438,36 @@ def test_freeze_benchmark_from_local_calibration_paired_match(tmp_path) -> None:
         assert frozen.frozen_reference_ratings == pytest.approx(
             build_chess_version().frozen_reference_ratings
         )
-        catalog = CommunityCatalog([frozen])
+        catalog = BenchmarkCatalog([frozen])
         assert catalog.get("chess-open-v1").id == "chess-open-v1"
     finally:
         store.close()
 
 
-def test_export_submission_validates_reference_binding_configuration(tmp_path) -> None:
+def test_export_result_validates_reference_binding_configuration(tmp_path) -> None:
     store = Store(tmp_path / "var")
     try:
         ref_a, ref_b = reference_fixture(store)
         wrong_ref = make_player(store, "Wrong Ref A", model="some-other-model")
         candidate = make_player(store, "Candidate")
-        service = submission_service()
-        with pytest.raises(CommunityError, match="reference"):
-            service.export_submission(
+        service = benchmark_service()
+        with pytest.raises(BenchmarkError, match="reference"):
+            service.export_result(
                 store,
                 public_rating_version_id="chess-open-v1",
                 candidate_player_id=candidate.id,
                 reference_player_ids={"ref-a": wrong_ref.id, "ref-b": ref_b.id},
                 display_name="Alice Model",
                 model_label="Model One",
-                github_username="Alice",
             )
-        with pytest.raises(CommunityError, match="reference"):
-            service.export_submission(
+        with pytest.raises(BenchmarkError, match="reference"):
+            service.export_result(
                 store,
                 public_rating_version_id="chess-open-v1",
                 candidate_player_id=candidate.id,
                 reference_player_ids={"ref-a": ref_a.id},
                 display_name="Alice Model",
                 model_label="Model One",
-                github_username="Alice",
             )
     finally:
         store.close()

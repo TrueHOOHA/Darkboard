@@ -1,7 +1,6 @@
-## 社区提交确认
+## 变更确认
 
-- [ ] 我只新增或修改了 `submissions/<我的 GitHub 用户名>/` 下的提交文件
-- [ ] 我没有提交任何 `base_url`、API 密钥、provider、生成参数、本地 AI Player ID、本地路径或对话文本
-- [ ] 提交包含公开显示名、Public Model Label、Game Kind、Public Rating Version、协议版本与合法着法序列
-- [ ] 候选 AI 对每个参考 AI 至少完成了一组社区 Paired Match（双方换先）；如需追加对局，我会在本地追加运行后重新导出并更新同一路径的提交文件
-- [ ] 本地已运行与 CI 相同的校验入口（或确认 CI 校验通过），并理解模型身份由贡献者自证、维护者保留抽查与拒绝权
+- [ ] 已运行 `python scripts/check.py` 并全部通过
+- [ ] 没有提交 `base_url`、API 密钥、provider、生成参数、本地 AI Player ID、本地路径或对话文本
+- [ ] 修改 `results/` 时，文件位于 `results/<public-rating-version-id>/<model-slug>.json`，且对应 Public Rating Version 未归档
+- [ ] 基准成绩由维护者通过 `python -m darkboard.benchmark_ci publish-result` 发布
