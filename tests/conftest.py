@@ -11,7 +11,25 @@ from playwright.sync_api import Browser, Page, sync_playwright
 
 from darkboard.web import create_app
 
-_BROWSER_BLOCKED_PORTS = {6000, 6665, 6666, 6667, 6668, 6669, 10080}
+# Chromium refuses these ports with net::ERR_UNSAFE_PORT (net/base/port_util.cc).
+# Only the entries above 1024 can be handed out as an ephemeral port.
+_BROWSER_BLOCKED_PORTS = (
+    {
+        1719,
+        1720,
+        1723,
+        2049,
+        3659,
+        4045,
+        4190,
+        5060,
+        5061,
+        6000,
+        6566,
+    }
+    | set(range(6665, 6670))
+    | {6679, 6697, 10080}
+)
 
 
 def free_port() -> int:
