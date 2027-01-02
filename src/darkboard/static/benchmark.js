@@ -50,10 +50,17 @@
     openers: "#start-benchmark-match",
     closeSelector: "[data-close-benchmark-match]",
     endpoint: "/api/benchmark/matches",
+    validate: (values) => {
+      const pairs = Number(values.get("pairs_per_reference"));
+      if (!Number.isInteger(pairs) || pairs < 1 || pairs > 100) {
+        throw new Error("每名参考 AI 的 Paired Match 组数必须是 1 到 100 的整数。");
+      }
+    },
     buildPayload: (values) => ({
       public_rating_version: values.get("public_rating_version"),
       candidate_id: values.get("candidate_id"),
       reference_player_ids: referencePlayerIds(matchDialog),
+      pairs_per_reference: Number(values.get("pairs_per_reference")),
     }),
     onSuccess: () => {
       window.location.href = "/matches";

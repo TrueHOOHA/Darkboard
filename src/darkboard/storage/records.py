@@ -67,6 +67,9 @@ class RatingVersionRecord:
     created_at: str
     finalized_at: str | None
     game_kind: GameKind = GameKind.CHESS
+    # Protocol the version was created under; None for versions created before
+    # the protocol version was recorded.
+    protocol_version: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "game_kind", GameKind.parse(self.game_kind))

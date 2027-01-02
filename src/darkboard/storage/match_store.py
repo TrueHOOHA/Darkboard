@@ -156,6 +156,12 @@ class MatchStore:
         )
 
     def metadata(self, match: MatchRecord) -> dict[str, Any]:
+        # The recorded header is the match's own metadata, including the
+        # protocol version it was played under; recomputing it would relabel
+        # matches played under a retired protocol.
+        recorded = self._transcripts.header(match.id)
+        if recorded is not None:
+            return dict(recorded)
         with self._database.read() as connection:
             current = self._require_match_locked(connection, match.id)
             return self._metadata_for_match_locked(connection, current)

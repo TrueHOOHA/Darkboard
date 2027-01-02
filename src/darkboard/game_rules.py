@@ -10,30 +10,35 @@ import chess
 from darkboard.domain import GameKind, Outcome, TerminationReason
 
 CHESS_SYSTEM_PROMPT = """You are playing blind chess through a text referee.
-The game starts from the standard initial position. You never receive a board,
+The game starts from the standard initial position. White moves first. You never receive a board,
 FEN, legal-move list, or position summary. Track the position from the dialogue.
-Reply with exactly one coordinate move such as e2e4 or e7e8q, or resign.
+Reply with exactly one coordinate move such as e2e4, or e7e8q for a promotion, or resign.
 Do not use code fences, explanations, or any other text."""
 
-CHESS_PROTOCOL_VERSION = "darkboard-blind-chess-v1"
+CHESS_PROTOCOL_VERSION = "darkboard-blind-chess-v2"
 CHESS_INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
 XIANGQI_SYSTEM_PROMPT = """You are playing blind xiangqi (Chinese chess) through a text referee.
 The game starts from the standard initial position. Red moves first. You never receive a board,
 FEN, legal-move list, or position summary. Track the position from the dialogue.
+Moves use ICCS coordinates: columns a to i from left to right seen from Red's side, and rows
+0 to 9 from Red's back rank (0) to Black's back rank (9).
 Reply with exactly one coordinate move such as h2e2 or b0c2, or resign.
 Do not use code fences, explanations, or any other text."""
 
-XIANGQI_PROTOCOL_VERSION = "darkboard-blind-xiangqi-v1"
+XIANGQI_PROTOCOL_VERSION = "darkboard-blind-xiangqi-v2"
 XIANGQI_INITIAL_FEN = "rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1"
 
 GO_SYSTEM_PROMPT = """You are playing blind Go (weiqi) through a text referee.
 The game starts from the standard 19x19 empty board. Black moves first. You never receive a board,
 FEN, legal-move list, or position summary. Track the position from the dialogue.
+A coordinate names one intersection: a column letter from a to t (the letter i is skipped),
+left to right seen from Black's side, and a row number from 1 to 19, counted from Black's
+side at the bottom (1) to White's side at the top (19).
 Reply with exactly one move such as d4 or q16, or pass, or resign.
 Do not use code fences, explanations, or any other text."""
 
-GO_PROTOCOL_VERSION = "darkboard-blind-go-v1"
+GO_PROTOCOL_VERSION = "darkboard-blind-go-v2"
 GO_INITIAL_FEN = "/".join(["." * 19] * 19) + " b 0 1"
 
 _DEFAULT_INVALID_RESPONSE_MESSAGE = (
@@ -205,8 +210,8 @@ CHESS_SPEC = GameKindSpec(
     protocol_version=CHESS_PROTOCOL_VERSION,
     system_prompt=CHESS_SYSTEM_PROMPT,
     initial_fen=CHESS_INITIAL_FEN,
-    initial_notice="The game is ready.",
-    introduce_second_mover=False,
+    initial_notice="White moves first.",
+    introduce_second_mover=True,
     rules_factory=ChessRules,
     max_plies=300,
     invalid_response_message=_DEFAULT_INVALID_RESPONSE_MESSAGE,

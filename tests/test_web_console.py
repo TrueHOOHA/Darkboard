@@ -299,6 +299,9 @@ def test_user_can_calibrate_a_reference_pool_from_html(page: Page, live_server: 
     expect(row_a.locator("[data-effective-games]")).to_have_text("2")
     expect(row_b.locator("[data-effective-games]")).to_have_text("2")
     expect(page.get_by_text("95% CI", exact=True)).to_have_count(2)
+    # One calibration pair is below the minimum for a confidence interval.
+    expect(row_a.locator('td[data-cell-kind="chess"]')).to_contain_text("样本不足")
+    expect(row_b.locator('td[data-cell-kind="chess"]')).to_contain_text("样本不足")
     expect(page.locator('th[data-kind="chess"]')).to_contain_text("国际象棋")
 
 
@@ -316,6 +319,7 @@ def test_candidate_rating_is_cumulative_and_duplicates_count_once(
         page.get_by_role("button", name="评测候选 AI").click()
         dialog = page.get_by_role("dialog", name="评测候选 AI")
         dialog.get_by_label("候选 AI").select_option(label="Candidate C")
+        dialog.get_by_label("每名参考 AI 的 Paired Match 组数").fill("1")
         with page.expect_navigation(wait_until="load"):
             dialog.get_by_role("button", name="开始评测").click()
         candidate_row = page.locator("#rating-table tbody tr").filter(has_text="Candidate C")
@@ -360,7 +364,7 @@ def test_console_transcript_download_carries_metadata_and_terminal_result(
     lines = download_transcript_lines(page)
     metadata = lines[0]
     assert metadata["kind"] == "metadata"
-    assert metadata["protocol_version"] == "darkboard-blind-chess-v1"
+    assert metadata["protocol_version"] == "darkboard-blind-chess-v2"
     assert metadata["match_id"] == match_id
     assert metadata["pair_id"]
     assert metadata["rating_version_id"] is None
@@ -680,7 +684,7 @@ def test_restart_invalidates_running_calibration_and_preserves_valid_evidence(
         expect(page.locator("#match-status")).to_have_text("无效")
         lines = download_transcript_lines(page)
         assert lines[0]["kind"] == "metadata"
-        assert lines[0]["protocol_version"] == "darkboard-blind-chess-v1"
+        assert lines[0]["protocol_version"] == "darkboard-blind-chess-v2"
         assert lines[0]["rating_version_id"] is not None
         assert lines[0]["purpose"] == "calibration"
         assert sum(line.get("kind") == "status" for line in lines) == 1
@@ -710,6 +714,7 @@ def test_restart_finalizes_running_candidate_batch_and_preserves_evidence(
         page.get_by_role("button", name="评测候选 AI").click()
         dialog = page.get_by_role("dialog", name="评测候选 AI")
         dialog.get_by_label("候选 AI").select_option(label="Restart Cand")
+        dialog.get_by_label("每名参考 AI 的 Paired Match 组数").fill("1")
         with page.expect_navigation(wait_until="load"):
             dialog.get_by_role("button", name="开始评测").click()
         expect(dialog).not_to_be_visible()
@@ -933,7 +938,7 @@ def test_xiangqi_match_board_replay_dialogues_and_transcript(page: Page, live_se
     metadata = lines[0]
     assert metadata["kind"] == "metadata"
     assert metadata["game_kind"] == "xiangqi"
-    assert metadata["protocol_version"] == "darkboard-blind-xiangqi-v1"
+    assert metadata["protocol_version"] == "darkboard-blind-xiangqi-v2"
     assert metadata["purpose"] == "free"
     assert metadata["white"]["name"] == "XQ Red"
     assert metadata["black"]["name"] == "XQ Black"
@@ -1036,7 +1041,7 @@ def test_go_match_board_replay_dialogues_and_transcript(page: Page, live_server:
     metadata = lines[0]
     assert metadata["kind"] == "metadata"
     assert metadata["game_kind"] == "go"
-    assert metadata["protocol_version"] == "darkboard-blind-go-v1"
+    assert metadata["protocol_version"] == "darkboard-blind-go-v2"
     assert metadata["purpose"] == "free"
     assert metadata["white"]["name"] == "Go Black"
     assert metadata["black"]["name"] == "Go White"
@@ -1082,6 +1087,7 @@ def test_go_calibration_evaluation_matrix_and_sort(page: Page, live_server: str)
     dialog = page.get_by_role("dialog", name="评测候选 AI")
     expect(dialog.get_by_label("评分版本")).to_contain_text("围棋 · v1")
     dialog.get_by_label("候选 AI").select_option(label="Go Candidate")
+    dialog.get_by_label("每名参考 AI 的 Paired Match 组数").fill("1")
     with page.expect_navigation(wait_until="load"):
         dialog.get_by_role("button", name="开始评测").click()
     expect(dialog).not_to_be_visible()
@@ -1135,6 +1141,7 @@ def test_xiangqi_calibration_evaluation_matrix_and_go_placeholder(
     expect(dialog.get_by_label("候选 AI").locator("option")).to_have_count(1)
     expect(dialog.get_by_label("候选 AI")).to_contain_text("XQ Candidate")
     dialog.get_by_label("候选 AI").select_option(label="XQ Candidate")
+    dialog.get_by_label("每名参考 AI 的 Paired Match 组数").fill("1")
     with page.expect_navigation(wait_until="load"):
         dialog.get_by_role("button", name="开始评测").click()
     expect(dialog).not_to_be_visible()
@@ -1349,7 +1356,7 @@ def test_leaderboard_renders_rating_without_confidence_interval(page: Page, tmp_
         page.goto(url)
         row = page.locator("#rating-table tbody tr").filter(has_text="No CI A")
         expect(row.locator('td[data-cell-kind="chess"]')).to_contain_text("1510.0")
-        expect(row.locator('td[data-cell-kind="chess"]')).to_contain_text("—")
+        expect(row.locator('td[data-cell-kind="chess"]')).to_contain_text("样本不足")
 
 
 @pytest.mark.browser
@@ -1459,12 +1466,12 @@ def test_benchmark_page_displays_published_benchmarks_without_keys(
     expect(page.get_by_role("heading", name="公开基准")).to_be_visible()
     chess_section = page.locator('section[data-rating-version="chess-open-v1"]')
     expect(chess_section).to_be_visible()
-    expect(chess_section).to_contain_text("darkboard-blind-chess-v1")
+    expect(chess_section).to_contain_text("darkboard-blind-chess-v2")
     expect(chess_section).to_contain_text("open-model-a:7b-q4")
     expect(chess_section).to_contain_text("Q4_K_M")
     go_section = page.locator('section[data-rating-version="go-open-v1"]')
     expect(go_section).to_be_visible()
-    expect(go_section).to_contain_text("darkboard-blind-go-v1")
+    expect(go_section).to_contain_text("darkboard-blind-go-v2")
     expect(page.locator('section[data-rating-version="go-sxzq3-v1"]')).to_have_count(0)
 
 
@@ -1491,6 +1498,7 @@ def test_benchmark_go_match_uses_official_benchmark_rules(
                     "ref-a": players["Go Ref A"],
                     "ref-b": players["Go Ref B"],
                 },
+                "pairs_per_reference": 1,
             }
         ),
         headers={"Content-Type": "application/json"},
@@ -1514,6 +1522,40 @@ def test_benchmark_go_match_uses_official_benchmark_rules(
         assert detail["status"] == "completed"
         assert detail["reason"] == "scoring"
         assert detail["outcome"] in ("white_win", "black_win")
+
+
+@pytest.mark.browser
+def test_benchmark_match_defaults_to_five_pairs_per_reference(
+    page: Page, benchmark_live_server: str
+) -> None:
+    live_server = benchmark_live_server
+    configure_mock(page, live_server, "Default Ref A", "resign", model="open-model-a:7b-q4")
+    configure_mock(page, live_server, "Default Ref B", "resign", model="open-model-b:8b-q4")
+    configure_mock(page, live_server, "Default Candidate", "resign", model="private-model")
+    page.goto(live_server)
+    players = page.locator(".player-card").evaluate_all(
+        "cards => Object.fromEntries(cards.map(card => "
+        "[card.querySelector('h3').textContent, card.dataset.playerId]))"
+    )
+    response = page.request.post(
+        f"{live_server}/api/benchmark/matches",
+        data=json.dumps(
+            {
+                "public_rating_version": "chess-open-v1",
+                "candidate_id": players["Default Candidate"],
+                "reference_player_ids": {
+                    "ref-a": players["Default Ref A"],
+                    "ref-b": players["Default Ref B"],
+                },
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status == 202
+    matches = response.json()["matches"]
+    # Two references x five pairs x two colour-swapped games.
+    assert len(matches) == 20
+    assert all(match["purpose"] == "candidate" for match in matches)
 
 
 @pytest.mark.browser
@@ -1548,9 +1590,9 @@ def test_benchmark_page_starts_match_from_dialog(page: Page, benchmark_live_serv
     expect(page.get_by_text("chess-open-v1").first).to_be_visible()
     expect(page.get_by_text("Reference A").first).to_be_visible()
     expect(page.get_by_text("open-model-a:7b-q4").first).to_be_visible()
-    expect(page.get_by_text("darkboard-blind-chess-v1").first).to_be_visible()
+    expect(page.get_by_text("darkboard-blind-chess-v2").first).to_be_visible()
     expect(page.get_by_text("go-open-v1").first).to_be_visible()
-    expect(page.get_by_text("darkboard-blind-go-v1").first).to_be_visible()
+    expect(page.get_by_text("darkboard-blind-go-v2").first).to_be_visible()
 
     def bind_reference_players(dialog) -> None:
         dialog.locator('[data-reference-binding="ref-a"]').select_option(label="Ref A Local")
@@ -1560,7 +1602,299 @@ def test_benchmark_page_starts_match_from_dialog(page: Page, benchmark_live_serv
     match_dialog = page.get_by_role("dialog", name="开始基准对局")
     match_dialog.get_by_label("评分版本").select_option("chess-open-v1")
     match_dialog.get_by_label("候选 AI").select_option(label="Candidate Local")
+    pairs_input = match_dialog.get_by_label("每名参考 AI 的 Paired Match 组数")
+    expect(pairs_input).to_have_value("5")
+    pairs_input.fill("1")
     bind_reference_players(match_dialog)
     with page.expect_navigation(wait_until="load"):
         match_dialog.get_by_role("button", name="开始基准对局").click()
     expect(page.get_by_text("已完成", exact=True)).to_have_count(4, timeout=10000)
+
+    # The benchmark version and its candidate score are visible locally.
+    page.goto(live_server)
+    selector = page.locator('.version-selector[data-param="chess_version"]')
+    benchmark_value = selector.locator("option", has_text="benchmark:chess-open-v1:").get_attribute(
+        "value"
+    )
+    assert benchmark_value
+    with page.expect_navigation(wait_until="load"):
+        selector.select_option(benchmark_value)
+    candidate_cell = (
+        page.locator("#rating-table tbody tr")
+        .filter(has_text="Candidate Local")
+        .locator('td[data-cell-kind="chess"]')
+    )
+    expect(candidate_cell).to_contain_text("候选", timeout=15000)
+    expect(candidate_cell).to_contain_text("样本不足")
+
+
+@pytest.mark.browser
+def test_benchmark_match_rejects_a_candidate_that_is_also_a_reference(
+    page: Page, benchmark_live_server: str
+) -> None:
+    live_server = benchmark_live_server
+    configure_mock(page, live_server, "Only Player", "resign", model="open-model-a:7b-q4")
+    page.goto(live_server)
+    players = page.locator(".player-card").evaluate_all(
+        "cards => Object.fromEntries(cards.map(card => "
+        "[card.querySelector('h3').textContent, card.dataset.playerId]))"
+    )
+    response = page.request.post(
+        f"{live_server}/api/benchmark/matches",
+        data=json.dumps(
+            {
+                "public_rating_version": "chess-open-v1",
+                "candidate_id": players["Only Player"],
+                "reference_player_ids": {
+                    "ref-a": players["Only Player"],
+                    "ref-b": players["Only Player"],
+                },
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status == 422
+    assert "候选 AI Player" in response.json()["detail"]
+
+
+@pytest.mark.browser
+def test_benchmark_match_rejects_more_than_one_hundred_pairs(
+    page: Page, benchmark_live_server: str
+) -> None:
+    live_server = benchmark_live_server
+    configure_mock(page, live_server, "Cap Ref A", "resign", model="open-model-a:7b-q4")
+    configure_mock(page, live_server, "Cap Ref B", "resign", model="open-model-b:8b-q4")
+    configure_mock(page, live_server, "Cap Candidate", "resign", model="private-model")
+    page.goto(live_server)
+    players = page.locator(".player-card").evaluate_all(
+        "cards => Object.fromEntries(cards.map(card => "
+        "[card.querySelector('h3').textContent, card.dataset.playerId]))"
+    )
+    response = page.request.post(
+        f"{live_server}/api/benchmark/matches",
+        data=json.dumps(
+            {
+                "public_rating_version": "chess-open-v1",
+                "candidate_id": players["Cap Candidate"],
+                "reference_player_ids": {
+                    "ref-a": players["Cap Ref A"],
+                    "ref-b": players["Cap Ref B"],
+                },
+                "pairs_per_reference": 101,
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status == 422
+
+
+@pytest.mark.browser
+def test_evaluation_defaults_to_five_pairs_per_reference(page: Page, live_server: str) -> None:
+    configure_mock(page, live_server, "Default Anchor A", "resign")
+    configure_mock(page, live_server, "Default Anchor B", "resign")
+    configure_mock(page, live_server, "Default Candidate", "resign")
+    start_calibration(page, live_server, "v-default", ["Default Anchor A", "Default Anchor B"])
+    expect(page.locator("#rating-table tbody tr")).to_have_count(3, timeout=15000)
+
+    page.get_by_role("button", name="评测候选 AI").click()
+    dialog = page.get_by_role("dialog", name="评测候选 AI")
+    expect(dialog.get_by_label("每名参考 AI 的 Paired Match 组数")).to_have_value("5")
+
+    version_id = page.locator('.version-selector[data-param="chess_version"]').input_value()
+    candidate_id = (
+        page.locator(".player-card")
+        .filter(has_text="Default Candidate")
+        .get_attribute("data-player-id")
+    )
+    assert version_id and candidate_id
+    response = page.request.post(
+        f"{live_server}/api/evaluations",
+        data=json.dumps({"rating_version_id": version_id, "candidate_id": candidate_id}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status == 202
+    page.goto(f"{live_server}/matches")
+    # Two calibration games plus two references x five pairs x two games.
+    expect(page.locator("tr[data-match-id]")).to_have_count(22, timeout=15000)
+
+
+@pytest.mark.browser
+def test_calibration_accepts_multiple_pairs_per_matchup(page: Page, live_server: str) -> None:
+    configure_mock(page, live_server, "Round Anchor A", "resign")
+    configure_mock(page, live_server, "Round Anchor B", "resign")
+    page.goto(live_server)
+    players = page.locator(".player-card").evaluate_all(
+        "cards => Object.fromEntries(cards.map(card => "
+        "[card.querySelector('h3').textContent, card.dataset.playerId]))"
+    )
+    response = page.request.post(
+        f"{live_server}/api/rating-versions",
+        data=json.dumps(
+            {
+                "name": "v-rounds",
+                "player_ids": [players["Round Anchor A"], players["Round Anchor B"]],
+                "pairs_per_matchup": 5,
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status == 202
+    page.goto(f"{live_server}/matches")
+    expect(page.locator("tr[data-match-id]")).to_have_count(10, timeout=15000)
+
+
+@pytest.mark.browser
+def test_evaluation_rejects_a_version_of_a_retired_protocol(page: Page, tmp_path: Path) -> None:
+    from darkboard.rating import RatingEstimate
+    from darkboard.store import Store
+
+    data_dir = tmp_path / "var"
+    store = Store(data_dir)
+    try:
+        players = [
+            store.players.create(
+                name=name,
+                provider="mock",
+                model="scripted-v1",
+                base_url="https://api.openai.com/v1",
+                temperature=0.0,
+                max_tokens=256,
+                script="resign",
+            )
+            for name in ("Retired Ref A", "Retired Ref B", "Retired Candidate")
+        ]
+        version = store.ratings.create_version(
+            name="v-retired", player_ids=[players[0].id, players[1].id]
+        )
+        store.ratings.save_reference_ratings(
+            version.id,
+            {
+                players[0].id: RatingEstimate(
+                    player_id=players[0].id,
+                    rating=1510.0,
+                    ci_low=None,
+                    ci_high=None,
+                    effective_games=2,
+                    duplicate_games=0,
+                ),
+                players[1].id: RatingEstimate(
+                    player_id=players[1].id,
+                    rating=1490.0,
+                    ci_low=None,
+                    ci_high=None,
+                    effective_games=2,
+                    duplicate_games=0,
+                ),
+            },
+        )
+        version_id, candidate_id = version.id, players[2].id
+    finally:
+        store.close()
+
+    connection = sqlite3.connect(data_dir / "darkboard.db")
+    try:
+        connection.execute(
+            "UPDATE rating_versions SET protocol_version = ? WHERE id = ?",
+            ("darkboard-blind-chess-v1", version_id),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with app_server(data_dir) as url:
+        response = page.request.post(
+            f"{url}/api/evaluations",
+            data=json.dumps(
+                {
+                    "rating_version_id": version_id,
+                    "candidate_id": candidate_id,
+                    "pairs_per_reference": 1,
+                }
+            ),
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status == 409
+        assert "protocol" in response.json()["detail"]
+
+        page.goto(url)
+        expect(page.get_by_role("button", name="评测候选 AI")).to_be_disabled()
+        expect(page.locator('th[data-kind="chess"]')).to_contain_text("协议已退役")
+        row = page.locator("#rating-table tbody tr").filter(has_text="Retired Ref A")
+        expect(row.locator('td[data-cell-kind="chess"]')).to_contain_text("1510.0")
+
+
+@pytest.mark.browser
+def test_leaderboard_treats_a_zero_width_interval_as_insufficient_sample(
+    page: Page, tmp_path: Path
+) -> None:
+    from darkboard.rating import RatingEstimate
+    from darkboard.store import Store
+
+    data_dir = tmp_path / "var"
+    store = Store(data_dir)
+    try:
+        players = [
+            store.players.create(
+                name=name,
+                provider="mock",
+                model="scripted-v1",
+                base_url="https://api.openai.com/v1",
+                temperature=0.0,
+                max_tokens=256,
+                script="resign",
+            )
+            for name in ("Point A", "Point B")
+        ]
+        version = store.ratings.create_version(
+            name="v1", player_ids=[player.id for player in players]
+        )
+        store.ratings.save_reference_ratings(
+            version.id,
+            {
+                player.id: RatingEstimate(
+                    player_id=player.id,
+                    rating=1500.0,
+                    ci_low=1500.0,
+                    ci_high=1500.0,
+                    effective_games=10,
+                    duplicate_games=0,
+                )
+                for player in players
+            },
+        )
+    finally:
+        store.close()
+
+    with app_server(data_dir) as url:
+        page.goto(url)
+        cell = (
+            page.locator("#rating-table tbody tr")
+            .filter(has_text="Point A")
+            .locator('td[data-cell-kind="chess"]')
+        )
+        expect(cell).to_contain_text("样本不足")
+        expect(cell).not_to_contain_text("1500–1500")
+
+
+@pytest.mark.browser
+def test_match_metadata_reports_the_recorded_protocol_version(
+    page: Page, live_server: str, tmp_path: Path
+) -> None:
+    configure_mock(page, live_server, "Protocol White", "resign")
+    configure_mock(page, live_server, "Protocol Black", "resign")
+    start_paired_match(page, live_server, "Protocol White", "Protocol Black")
+    expect(page.get_by_text("已完成", exact=True)).to_have_count(2, timeout=10000)
+    page.goto(f"{live_server}/matches")
+    match_id = page.locator("tr[data-match-id]").first.get_attribute("data-match-id")
+    assert match_id
+    transcript = tmp_path / "var" / "transcripts" / f"{match_id}.jsonl"
+    transcript.write_text(
+        transcript.read_text(encoding="utf-8").replace(
+            "darkboard-blind-chess-v2", "darkboard-blind-chess-v1", 1
+        ),
+        encoding="utf-8",
+    )
+
+    response = page.request.get(f"{live_server}/api/matches/{match_id}")
+    assert response.ok
+    assert response.json()["metadata"]["protocol_version"] == "darkboard-blind-chess-v1"

@@ -12,6 +12,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from darkboard.rating import (  # noqa: E402
+    MIN_CONFIDENCE_PAIR_GROUPS,
     RatingEstimate,
     RatingGame,
     estimate_candidate_rating,
@@ -64,9 +65,8 @@ def test_reference_even_result_anchors_mean_and_is_order_independent():
         assert estimate.rating == pytest.approx(1500.0, abs=1e-9)
         assert estimate.effective_games == 2
         assert estimate.duplicate_games == 0
-        assert estimate.ci_low is not None and estimate.ci_high is not None
-        assert estimate.ci_low <= estimate.rating <= estimate.ci_high
-        assert math.isfinite(estimate.ci_low) and math.isfinite(estimate.ci_high)
+        # Two pair groups are below the minimum for a confidence interval.
+        assert estimate.ci_low is None and estimate.ci_high is None
 
     reordered = estimate_reference_ratings(list(reversed(games)), bootstrap_samples=50, seed=7)
     assert reordered == result
@@ -230,13 +230,14 @@ def test_disconnected_components_stay_finite_and_pooled_at_anchor():
 
 
 def test_bootstrap_resamples_whole_pairs_deterministically():
-    # Two paired matches: a sweeps p1, b sweeps p2. Full sample is even.
-    games = [
-        game("g1", "p1", "a", "b", 1.0),
-        game("g2", "p1", "b", "a", 0.0),
-        game("g3", "p2", "a", "b", 0.0),
-        game("g4", "p2", "b", "a", 1.0),
-    ]
+    # Six paired matches: a sweeps the odd pairs, b sweeps the even pairs.
+    # The full sample is even.
+    games = []
+    for index in range(6):
+        pair_id = f"p{index + 1}"
+        winner, loser = ("a", "b") if index % 2 == 0 else ("b", "a")
+        games.append(game(f"g{index}w", pair_id, winner, loser, 1.0))
+        games.append(game(f"g{index}l", pair_id, loser, winner, 0.0))
 
     first = estimate_reference_ratings(games, bootstrap_samples=400, seed=42)
     again = estimate_reference_ratings(games, bootstrap_samples=400, seed=42)
@@ -400,12 +401,14 @@ def test_candidate_all_win_all_loss_and_pair_bootstrap_are_finite_and_determinis
     assert win_estimate.rating > 1800.0 > loss_estimate.rating
     assert win_estimate.rating == pytest.approx(3600.0 - loss_estimate.rating, abs=1e-6)
 
-    paired = [
-        game("q1", "pA", "cand", "opp", 1.0),
-        game("q2", "pA", "opp", "cand", 0.0),
-        game("q3", "pB", "cand", "opp", 0.0),
-        game("q4", "pB", "opp", "cand", 1.0),
-    ]
+    # Six paired matches: the candidate sweeps the odd pairs, the opponent
+    # sweeps the even pairs, so the full sample is even.
+    paired = []
+    for index in range(6):
+        pair_id = f"p{index + 1}"
+        winner, loser = ("cand", "opp") if index % 2 == 0 else ("opp", "cand")
+        paired.append(game(f"q{index}w", pair_id, winner, loser, 1.0))
+        paired.append(game(f"q{index}l", pair_id, loser, winner, 0.0))
     paired_estimate = estimate_candidate_rating(
         "cand", references, paired, bootstrap_samples=400, seed=13
     )
@@ -426,24 +429,93 @@ def test_candidate_all_win_all_loss_and_pair_bootstrap_are_finite_and_determinis
     assert no_bootstrap.ci_low is None and no_bootstrap.ci_high is None
 
 
+def test_reference_interval_uses_each_players_own_pair_groups():
+    games = []
+    for index in range(MIN_CONFIDENCE_PAIR_GROUPS):
+        pair_id = f"ab{index}"
+        winner, loser = ("a", "b") if index % 2 == 0 else ("b", "a")
+        games.append(game(f"{pair_id}w", pair_id, winner, loser, 1.0))
+        games.append(game(f"{pair_id}l", pair_id, loser, winner, 0.0))
+    # One more pairing that only c plays: the pool has six groups, c has one.
+    games.append(game("ac-w", "ac", "a", "c", 1.0))
+    games.append(game("ac-b", "ac", "c", "a", 0.0))
+
+    result = estimate_reference_ratings(games, seed=0)
+
+    assert result["a"].ci_low is not None and result["a"].ci_high is not None
+    assert result["b"].ci_low is not None and result["b"].ci_high is not None
+    assert result["c"].rating is not None
+    assert result["c"].ci_low is None and result["c"].ci_high is None
+
+
+def test_confidence_interval_is_omitted_below_the_pair_group_minimum():
+    references = {"ref1": 1500.0, "ref2": 1500.0}
+
+    def candidate_games(pairs_per_reference: int, *, balanced: bool = True) -> list[RatingGame]:
+        games = []
+        for reference in ("ref1", "ref2"):
+            for index in range(pairs_per_reference):
+                pair_id = f"{reference}-p{index}"
+                white_outcome = 0.0 if balanced or index % 2 == 0 else 1.0
+                games.append(game(f"{pair_id}-w", pair_id, "cand", reference, white_outcome))
+                games.append(game(f"{pair_id}-b", pair_id, reference, "cand", 1.0 - white_outcome))
+        return games
+
+    # One or two pairs per reference leave two or four groups: with equal
+    # anchors and symmetric results every resample gives the same rating.
+    for pairs_per_reference in (1, 2):
+        estimate = estimate_candidate_rating(
+            "cand", references, candidate_games(pairs_per_reference), seed=0
+        )
+        assert estimate.rating is not None
+        assert estimate.ci_low is None and estimate.ci_high is None
+
+    enough = (MIN_CONFIDENCE_PAIR_GROUPS + 1) // 2
+    estimate = estimate_candidate_rating(
+        "cand", references, candidate_games(enough, balanced=False), seed=0
+    )
+    assert estimate.rating is not None
+    assert estimate.ci_low is not None and estimate.ci_high is not None
+    assert estimate.ci_low < estimate.rating < estimate.ci_high
+
+    reference_games = []
+    for index in range(MIN_CONFIDENCE_PAIR_GROUPS):
+        pair_id = f"rp{index}"
+        winner, loser = ("a", "b") if index % 2 == 0 else ("b", "a")
+        reference_games.append(game(f"{pair_id}w", pair_id, winner, loser, 1.0))
+        reference_games.append(game(f"{pair_id}l", pair_id, loser, winner, 0.0))
+    reference_estimate = estimate_reference_ratings(reference_games, seed=0)
+    assert reference_estimate["a"].ci_low is not None
+    assert reference_estimate["b"].ci_high is not None
+
+    thin = estimate_reference_ratings(reference_games[:2], seed=0)
+    assert thin["a"].rating is not None
+    assert thin["a"].ci_low is None and thin["a"].ci_high is None
+
+
 def test_mixed_four_player_pool_is_order_independent_and_pooled_at_anchor():
-    games = [
-        game("g1", "p1", "a", "b", 1.0),
-        game("g2", "p1", "b", "a", 0.5),
-        game("g3", "p2", "a", "c", 0.0),
-        game("g4", "p2", "c", "a", 1.0),
-        game("g5", "p3", "b", "c", 0.5),
-        game("g6", "p3", "c", "b", 0.5),
-        game("g7", "p4", "a", "d", 1.0),
-        game("g8", "p4", "d", "a", 0.0),
-        game("g9", "p5", "b", "d", 0.0),
-        game("g10", "p5", "d", "b", 1.0),
-        game("g11", "p6", "c", "d", 1.0),
-        game("g12", "p6", "d", "c", 0.0),
-        # Duplicate of g1: same ordered colours and transcript fingerprint.
-        game("g1-copy", "p1", "a", "b", 1.0, "fp-g1"),
-        game("inv", "pi", "a", "b", 0.0, invalid=True),
+    # Two rounds of the same six pairings give every player six pair groups.
+    pair_results = [
+        ("a", "b", 1.0, 0.5),
+        ("a", "c", 0.0, 1.0),
+        ("b", "c", 0.5, 0.5),
+        ("a", "d", 1.0, 0.0),
+        ("b", "d", 0.0, 1.0),
+        ("c", "d", 1.0, 0.0),
     ]
+    games = []
+    for round_index in range(2):
+        for pair_index, (white, black, white_outcome, black_outcome) in enumerate(pair_results):
+            pair_id = f"p{round_index * len(pair_results) + pair_index + 1}"
+            games.append(game(f"{pair_id}-w", pair_id, white, black, white_outcome))
+            games.append(game(f"{pair_id}-b", pair_id, black, white, black_outcome))
+    games.extend(
+        [
+            # Duplicate of the first game: same ordered colours and transcript fingerprint.
+            game("p1-copy", "p1", "a", "b", 1.0, "fp-p1-w"),
+            game("inv", "pi", "a", "b", 0.0, invalid=True),
+        ]
+    )
 
     result = estimate_reference_ratings(games, anchor=1500.0, bootstrap_samples=50, seed=21)
     shuffled = list(games)
@@ -456,7 +528,7 @@ def test_mixed_four_player_pool_is_order_independent_and_pooled_at_anchor():
     assert mean_rating == pytest.approx(1500.0, abs=1e-9)
     for player_id, estimate in result.items():
         assert estimate.player_id == player_id
-        assert estimate.effective_games == 6
+        assert estimate.effective_games == 12
         assert estimate.duplicate_games == (1 if player_id in {"a", "b"} else 0)
         assert math.isfinite(estimate.rating)
         assert estimate.ci_low is not None and estimate.ci_high is not None

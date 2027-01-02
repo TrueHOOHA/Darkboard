@@ -248,7 +248,17 @@ def verify_public_benchmark_version(version: PublicRatingVersion) -> None:
     if _ID_PATTERN.fullmatch(version.id) is None:
         raise BenchmarkError("Public Rating Version id has an invalid format")
     spec = game_spec(version.game_kind)
-    if version.protocol_version != spec.protocol_version:
+    # Archived versions are audit-only and keep the protocol version they were
+    # frozen under, which may have been retired by later prompt or rule changes.
+    # It must still be a protocol of the same Game Kind.
+    protocol_family = f"darkboard-blind-{version.game_kind.value}-v"
+    if version.archived:
+        if not version.protocol_version.startswith(protocol_family):
+            raise BenchmarkError(
+                "archived protocol_version does not belong to the Game Kind",
+                BenchmarkErrorCode.PROTOCOL_MISMATCH,
+            )
+    elif version.protocol_version != spec.protocol_version:
         raise BenchmarkError(
             "protocol_version does not match the Game Kind protocol",
             BenchmarkErrorCode.PROTOCOL_MISMATCH,
@@ -453,8 +463,8 @@ class BenchmarkCatalog:
     def from_file(cls, path: Path) -> BenchmarkCatalog:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            raise BenchmarkError("unable to read benchmark catalog") from None
+        except (OSError, ValueError):
+            raise BenchmarkError(f"unable to read benchmark catalog: {path}") from None
         return cls.from_dict(_require_mapping(payload, "benchmark catalog"))
 
     @classmethod

@@ -20,6 +20,18 @@ class TranscriptLog:
         path = self.path(match_id)
         return path if path.exists() else None
 
+    def header(self, match_id: str) -> Mapping[str, Any] | None:
+        """Return the recorded metadata line, or None when it cannot be read."""
+        path = self.path(match_id)
+        if not path.exists():
+            return None
+        try:
+            with path.open(encoding="utf-8") as transcript:
+                payload = json.loads(transcript.readline())
+        except (OSError, ValueError):
+            return None
+        return payload if isinstance(payload, Mapping) else None
+
     def ensure_header(self, match_id: str, metadata: Callable[[], Mapping[str, Any]]) -> None:
         path = self.path(match_id)
         if path.exists():

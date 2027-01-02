@@ -34,11 +34,16 @@ if (calibrationDialog) {
       if (values.getAll("player_ids").length < 2) {
         throw new Error("至少选择两名不同 AI。");
       }
+      const pairs = Number(values.get("pairs_per_matchup"));
+      if (!Number.isInteger(pairs) || pairs < 1 || pairs > 1000) {
+        throw new Error("每个配对的 Paired Match 组数必须是 1 到 1000 的整数。");
+      }
     },
     buildPayload: (values) => ({
       game_kind: values.get("game_kind"),
       name: values.get("name"),
       player_ids: values.getAll("player_ids"),
+      pairs_per_matchup: Number(values.get("pairs_per_matchup")),
     }),
     onSuccess: (body) => {
       updateQuery({ [`${body.version.game_kind}_version`]: body.version.id });
@@ -73,6 +78,10 @@ if (evaluationDialog) {
     validate: (values) => {
       if (!values.get("rating_version_id")) throw new Error("请选择评分版本。");
       if (!values.get("candidate_id")) throw new Error("该评分版本暂无可用候选 AI。");
+      const pairs = Number(values.get("pairs_per_reference"));
+      if (!Number.isInteger(pairs) || pairs < 1 || pairs > 1000) {
+        throw new Error("每名参考 AI 的 Paired Match 组数必须是 1 到 1000 的整数。");
+      }
     },
     buildPayload: (values) => ({
       rating_version_id: values.get("rating_version_id"),

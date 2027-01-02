@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from darkboard.domain import GameKind
+from darkboard.game_rules import game_spec
 from darkboard.leaderboard_view import LeaderboardData, build_leaderboard_view
 from darkboard.storage.records import LeaderboardEntry, PlayerRecord, RatingVersionRecord
 
@@ -33,6 +36,7 @@ def version(
         created_at="2026-01-01T00:00:00+00:00",
         finalized_at="2026-01-01T00:01:00+00:00" if status == "ready" else None,
         game_kind=kind,
+        protocol_version=game_spec(kind).protocol_version,
     )
 
 
@@ -100,6 +104,42 @@ def test_view_builds_columns_rows_and_evaluation_options_purely() -> None:
     assert [option["id"] for option in view.evaluation_versions] == ["chess-new", "xq-v1"]
     assert view.evaluation_versions[0]["label"] == "国际象棋 · v2"
     assert view.evaluation_versions[1]["candidates"] == [{"id": "p1", "name": "Alpha"}]
+
+
+def test_view_excludes_versions_of_a_retired_protocol_from_evaluation() -> None:
+    alpha = player("p1", "Alpha")
+    beta = player("p2", "Beta")
+    current = version("chess-current", "v2", GameKind.CHESS)
+    retired = replace(
+        version("chess-retired", "v1", GameKind.CHESS),
+        protocol_version="darkboard-blind-chess-v1",
+    )
+    versions = (current, retired)
+    data = LeaderboardData(
+        players=(alpha, beta),
+        versions=versions,
+        version_lookup={item.id: item for item in versions},
+        entries_by_version={
+            "chess-retired": (entry("p1", 1600.0), entry("p2", 1400.0)),
+        },
+        effective_counts={"chess-retired": 4},
+        reference_ratings={
+            "chess-current": {"p1": 1500.0, "p2": 1500.0},
+            "chess-retired": {"p1": 1600.0, "p2": 1400.0},
+        },
+        reference_member_ids={
+            "chess-current": frozenset({"p1", "p2"}),
+            "chess-retired": frozenset({"p1", "p2"}),
+        },
+    )
+
+    view = build_leaderboard_view(
+        data, query_params={"chess_version": "chess-retired"}, game_kinds=(GameKind.CHESS,)
+    )
+
+    assert [option["id"] for option in view.evaluation_versions] == ["chess-current"]
+    assert view.columns[0]["version"].id == "chess-retired"
+    assert view.columns[0]["retired"] is True
 
 
 def test_view_selects_versions_from_query_and_sorts_unrated_last() -> None:

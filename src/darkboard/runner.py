@@ -6,6 +6,7 @@ from itertools import combinations
 
 from darkboard.demo import ScriptedPlayer
 from darkboard.domain import GameKind
+from darkboard.game_rules import game_spec
 from darkboard.match import MatchEvent, MatchService
 from darkboard.openai_player import OpenAICompatiblePlayer
 from darkboard.players import AIPlayer, InfrastructureError
@@ -18,6 +19,10 @@ from darkboard.storage.records import (
     RatingVersionRecord,
 )
 from darkboard.store import Store
+
+# One Paired Match per reference leaves a two-reference evaluation with only
+# two resampling groups, which is too little for a confidence interval.
+DEFAULT_PAIRS_PER_REFERENCE = 5
 
 
 class MatchRunner:
@@ -61,21 +66,25 @@ class MatchRunner:
         name: str,
         player_ids: list[str],
         game_kind: GameKind | str = GameKind.CHESS,
+        pairs_per_matchup: int = 1,
     ) -> RatingVersionRecord:
         kind = GameKind.parse(game_kind)
         if len(set(player_ids)) < 2:
             raise ValueError("A reference pool needs at least two distinct AI Players.")
+        if pairs_per_matchup < 1:
+            raise ValueError("pairs_per_matchup must be positive")
         version = self._store.ratings.create_version(
             name=name, player_ids=player_ids, game_kind=kind
         )
         members = self._store.ratings.reference_members(version.id)
         origin = MatchOrigin.calibration(version.id, game_kind=version.game_kind)
         for white, black in combinations(members, 2):
-            self.start_pair(
-                white_id=white.id,
-                black_id=black.id,
-                origin=origin,
-            )
+            for _ in range(pairs_per_matchup):
+                self.start_pair(
+                    white_id=white.id,
+                    black_id=black.id,
+                    origin=origin,
+                )
         return version
 
     def start_evaluation(
@@ -89,6 +98,11 @@ class MatchRunner:
         version = self._store.ratings.get_version(rating_version_id)
         if version is None:
             raise ValueError("The rating version does not exist.")
+        if version.protocol_version != game_spec(version.game_kind).protocol_version:
+            raise ValueError(
+                "The rating version was calibrated under a different protocol version; "
+                "calibrate a new rating version before evaluating candidates."
+            )
         reference_ids = {
             member.id for member in self._store.ratings.reference_members(rating_version_id)
         }

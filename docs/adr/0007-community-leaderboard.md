@@ -1,6 +1,6 @@
 # 社区排行榜采用脱敏提交与离线校验
 
-本文的 PR 提交与自助提交流程已由 [ADR 0009](0009-benchmark-release.md) 取代；脱敏结果边界与离线校验原则仍然适用。
+本文的 PR 提交与自助提交流程先由 [ADR 0009](0009-benchmark-release.md) 取代，现已被 [ADR 0010](0010-benchmark-framework-scope.md) 取代：Darkboard 不再收集提交或发布排行榜。
 
 Darkboard 的社区排行榜通过公开仓库的 Pull Request 收集 **Community Submission**：贡献者在本地用 **Public Reference Pool** 跑分，只提交脱敏的逐盘 **Match Result** 与着法记录，不提交任何本地 AI Player 配置、密钥、端点或对话文本。参考池由少数公开锁定的开放权重模型组成，其参考分平均 1500 并预先冻结；评审在离线环境中重放着法、校验结果一致性并用仓库评分引擎统一重算 **Elo Rating**，再由 GitHub Actions 生成按 **Game Kind** 和 **Public Rating Version** 隔离的静态 **Community Leaderboard**，不运营在线评测服务。
 

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from darkboard.domain import GameKind
+from darkboard.game_rules import game_spec
 from darkboard.rating import RatingEstimate
 from darkboard.storage.database import Database, ensure_columns
 from darkboard.storage.records import (
@@ -42,7 +43,10 @@ class RatingStore:
         ensure_columns(
             connection,
             "rating_versions",
-            (("game_kind", f"TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'"),),
+            (
+                ("game_kind", f"TEXT NOT NULL DEFAULT '{GameKind.CHESS.value}'"),
+                ("protocol_version", "TEXT"),
+            ),
         )
         self._migrate_version_name_namespace(connection)
         connection.execute(
@@ -120,6 +124,7 @@ class RatingStore:
                     created_at TEXT NOT NULL,
                     finalized_at TEXT,
                     game_kind TEXT NOT NULL DEFAULT 'chess',
+                    protocol_version TEXT,
                     UNIQUE (game_kind, name)
                 )
                 """
@@ -159,12 +164,14 @@ class RatingStore:
             created_at=datetime.now(UTC).isoformat(),
             finalized_at=None,
             game_kind=kind,
+            protocol_version=game_spec(kind).protocol_version,
         )
         with self._database.transaction() as connection:
             connection.execute(
                 """
-                INSERT INTO rating_versions (id, name, status, created_at, game_kind)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO rating_versions (
+                    id, name, status, created_at, game_kind, protocol_version
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     version.id,
@@ -172,6 +179,7 @@ class RatingStore:
                     version.status,
                     version.created_at,
                     version.game_kind.value,
+                    version.protocol_version,
                 ),
             )
             connection.executemany(

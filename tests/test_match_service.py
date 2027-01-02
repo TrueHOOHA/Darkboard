@@ -1,9 +1,17 @@
 import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
-from darkboard.match import MatchService, MatchStatus, Outcome, TerminationReason
+from darkboard.adjudication import AdjudicationError, verify_recorded_reason
+from darkboard.match import (
+    MatchEvent,
+    MatchService,
+    MatchStatus,
+    Outcome,
+    TerminationReason,
+)
 from darkboard.players import InfrastructureError, Message, TruncatedResponseError
 
 
@@ -377,6 +385,8 @@ async def test_xiangqi_dialogues_keep_players_blind_and_identify_sides() -> None
     for text in (red_text, black_text):
         assert "blind xiangqi" in text
         assert "Red moves first" in text
+        assert "ICCS coordinates" in text
+        assert "Red's back rank (0) to Black's back rank (9)" in text
         assert "rnbakabnr/" not in text
         assert "FEN:" not in text
         assert "Legal moves:" not in text
@@ -574,6 +584,9 @@ async def test_go_dialogues_keep_players_blind_and_identify_sides() -> None:
         assert "blind Go" in text
         assert "19x19" in text
         assert "Black moves first" in text
+        assert "the letter i is skipped" in text
+        assert "left to right seen from Black's side" in text
+        assert "side at the bottom (1) to White's side at the top (19)" in text
         assert "FEN:" not in text
         assert "Legal moves:" not in text
         assert "..................." not in text
@@ -672,7 +685,7 @@ async def test_xiangqi_timeout_forfeits_like_chess() -> None:
 
 
 @pytest.mark.anyio
-async def test_chess_prompt_and_messages_remain_unchanged() -> None:
+async def test_chess_prompt_and_messages_identify_both_sides() -> None:
     result = await MatchService(
         white=ScriptedPlayer(["e2e4"]),
         black=ScriptedPlayer(["resign"]),
@@ -680,15 +693,120 @@ async def test_chess_prompt_and_messages_remain_unchanged() -> None:
 
     assert result.white_dialogue[0].content == (
         "You are playing blind chess through a text referee.\n"
-        "The game starts from the standard initial position. You never receive a board,\n"
+        "The game starts from the standard initial position. White moves first. "
+        "You never receive a board,\n"
         "FEN, legal-move list, or position summary. Track the position from the dialogue.\n"
-        "Reply with exactly one coordinate move such as e2e4 or e7e8q, or resign.\n"
+        "Reply with exactly one coordinate move such as e2e4, or e7e8q for a promotion, "
+        "or resign.\n"
         "Do not use code fences, explanations, or any other text."
     )
     assert result.white_dialogue[1].content == (
-        "You are White. The game is ready. Submit your first move."
+        "You are White. White moves first. Submit your first move."
     )
-    assert result.black_dialogue[1].content == ("Opponent move: e2e4. Submit your next move.")
+    assert result.black_dialogue[1].content == (
+        "You are Black. Opponent move: e2e4. Submit your next move."
+    )
+
+
+class IllegalThenSlowPlayer:
+    async def respond(self, messages: Sequence[Message]) -> str:
+        if not messages[-1].content.startswith("Invalid response."):
+            return "e2e5"
+        await asyncio.sleep(0.01)
+        return "e2e4"
+
+
+class IllegalThenTruncatedPlayer:
+    async def respond(self, messages: Sequence[Message]) -> str:
+        if not messages[-1].content.startswith("Invalid response."):
+            return "e2e5"
+        raise TruncatedResponseError("Provider response reached max_tokens=256.")
+
+
+@pytest.mark.anyio
+async def test_recorded_events_back_every_termination_reason() -> None:
+    results = [
+        await MatchService(white=ScriptedPlayer(["resign"]), black=ScriptedPlayer([])).run(),
+        await MatchService(white=ScriptedPlayer(["e2e4"]), black=ScriptedPlayer(["resign"])).run(),
+        await MatchService(
+            white=ScriptedPlayer(["e2e5", "still-not-legal"]), black=ScriptedPlayer([])
+        ).run(),
+        await MatchService(white=ScriptedPlayer([""]), black=ScriptedPlayer([])).run(),
+        await MatchService(white=TruncatedPlayer(), black=ScriptedPlayer([])).run(),
+        await MatchService(
+            white=SlowPlayer(), black=ScriptedPlayer([]), timeout_seconds=0.001
+        ).run(),
+        await MatchService(
+            white=ScriptedPlayer(["f2f3", "g2g4"]),
+            black=ScriptedPlayer(["e7e5", "d8h4"]),
+        ).run(),
+        # An illegal retry in an earlier turn, then a forfeit.
+        await MatchService(
+            white=ScriptedPlayer(["e2e5", "e2e4"]), black=ScriptedPlayer(["resign"])
+        ).run(),
+        # An illegal response, then each way of ending the match on the retry.
+        await MatchService(
+            white=ScriptedPlayer(["e2e5", "resign"]), black=ScriptedPlayer(["e2e4"])
+        ).run(),
+        await MatchService(
+            white=ScriptedPlayer(["e2e5", ""]), black=ScriptedPlayer(["e2e4"])
+        ).run(),
+        await MatchService(
+            white=IllegalThenSlowPlayer(),
+            black=ScriptedPlayer(["e2e4"]),
+            timeout_seconds=0.001,
+        ).run(),
+        await MatchService(
+            white=IllegalThenTruncatedPlayer(), black=ScriptedPlayer(["e2e4"])
+        ).run(),
+    ]
+
+    for result in results:
+        verify_recorded_reason(result.events, result.reason)
+        wrong_reason = (
+            TerminationReason.TIMEOUT
+            if result.reason is TerminationReason.REFUSAL
+            else TerminationReason.REFUSAL
+        )
+        with pytest.raises(AdjudicationError):
+            verify_recorded_reason(result.events, wrong_reason)
+
+
+@pytest.mark.anyio
+async def test_recorded_forfeit_evidence_is_rejected_when_forged_after_a_retry() -> None:
+    result = await MatchService(
+        white=ScriptedPlayer(["e2e5", "e2e4"]), black=ScriptedPlayer(["resign"])
+    ).run()
+    verify_recorded_reason(result.events, result.reason)
+
+    # The side that just moved cannot be the side that resigned.
+    forged = tuple(
+        replace(event, actor="white") if event.kind == "resignation" else event
+        for event in result.events
+    )
+    with pytest.raises(AdjudicationError):
+        verify_recorded_reason(forged, result.reason)
+
+
+def test_recorded_forfeit_evidence_must_come_from_the_side_to_move() -> None:
+    events = (
+        MatchEvent(sequence=1, kind="move", actor="white", content="e2e4", move_uci="e2e4"),
+        MatchEvent(sequence=2, kind="resignation", actor="white", content="resign"),
+        MatchEvent(sequence=3, kind="status", actor="referee", content="completed:resignation"),
+    )
+
+    with pytest.raises(AdjudicationError):
+        verify_recorded_reason(events, TerminationReason.RESIGNATION)
+
+
+def test_recorded_reason_must_match_the_terminal_status_event() -> None:
+    events = (
+        MatchEvent(sequence=1, kind="timeout", actor="white", content="Player response timed out."),
+        MatchEvent(sequence=2, kind="status", actor="referee", content="completed:timeout"),
+    )
+
+    with pytest.raises(AdjudicationError):
+        verify_recorded_reason(events, TerminationReason.REFUSAL)
 
 
 @pytest.mark.anyio

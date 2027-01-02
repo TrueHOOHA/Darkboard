@@ -23,7 +23,7 @@
     </div>
     <span class="badge">{{ version.protocol_version }}</span>
   </div>
-  <p class="page-description">Public Reference Pool（参考分平均 1500，已冻结）。请先在“配置 AI”中用你自己的本地端点和密钥创建与下列公开配置一致的参考 AI Player，再用“开始基准对局”让候选 AI Player 对每个参考 AI Player 完成至少一组 Paired Match。普通“对局”页面的自由对局不会进入 Benchmark Result。</p>
+  <p class="page-description">Public Reference Pool（参考分平均 1500，已冻结）。请先在“配置 AI”中用你自己的本地端点和密钥创建与下列公开配置一致的参考 AI Player，再用“开始基准对局”让候选 AI Player 对每个参考 AI Player 完成至少 5 组 Paired Match；少于 5 组时控制台显示“样本不足”。普通“对局”页面的自由对局不会计入公开基准。</p>
   <table class="match-table">
     <thead><tr><th>参考 AI</th><th>公开标识</th><th>模型</th><th>量化</th><th>Temperature</th><th>最大输出 Tokens</th><th>冻结 Elo</th></tr></thead>
     <tbody>
@@ -47,10 +47,11 @@
 <dialog id="benchmark-match-dialog" class="dialog" aria-label="开始基准对局">
   <form id="benchmark-match-form">
     <header class="dialog-header"><div><p class="eyebrow">PUBLIC BENCHMARK PAIRED MATCH</p><h2>开始基准对局</h2></div><button class="icon-button" type="button" data-close-benchmark-match aria-label="关闭">×</button></header>
-    <p class="dialog-description">选择候选 AI，并把每个公开参考 AI 绑定到你在本地配置的参考 AI Player。系统将为每个参考 AI 启动一组交换先后手的 Paired Match，并标记为当前 Public Rating Version 的基准对局。</p>
+    <p class="dialog-description">选择候选 AI，并把每个公开参考 AI 绑定到你在本地配置的参考 AI Player。系统将为每个参考 AI 启动指定组数交换先后手的 Paired Match，并标记为当前 Public Rating Version 的基准对局。</p>
     <div class="form-grid">
       <label>评分版本<select name="public_rating_version" data-version-select>{% for version in versions %}<option value="{{ version.id }}">{{ version.label }} · {{ version.id }}</option>{% endfor %}</select></label>
       <label>候选 AI<select name="candidate_id">{% for player in players %}<option value="{{ player.id }}">{{ player.name }}</option>{% endfor %}</select></label>
+      <label>每名参考 AI 的 Paired Match 组数<input name="pairs_per_reference" type="number" required value="{{ default_pairs_per_reference }}" min="1" max="100"></label>
     </div>
     <div class="form-grid" data-reference-bindings></div>
     <p class="form-error" role="alert" hidden></p>

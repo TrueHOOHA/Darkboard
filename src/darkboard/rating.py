@@ -40,7 +40,10 @@ Confidence intervals
 Uncertainty is estimated by a deterministic percentile bootstrap with 95%
 coverage, resampling whole ``pair_id`` groups with replacement so games of
 one paired match are never treated as independent evidence.  The point
-estimate is always included in the reported interval.
+estimate is always included in the reported interval.  With only a few
+groups the resample has almost no distinct outcomes and the interval
+degenerates (one group always resamples to itself), so no interval is
+reported for a player with fewer than ``MIN_CONFIDENCE_PAIR_GROUPS`` groups.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ from darkboard.domain import DuplicateIdentity, GameKind, MatchPurpose
 from darkboard.evidence import split_duplicates
 
 __all__ = [
+    "MIN_CONFIDENCE_PAIR_GROUPS",
     "RatingEstimate",
     "RatingGame",
     "estimate_candidate_rating",
@@ -69,6 +73,10 @@ _RIDGE = 1.0 / (_PRIOR_SD * _PRIOR_SD)
 _CONFIDENCE = 0.95
 _MAX_NEWTON_ITERATIONS = 200
 _GRADIENT_TOLERANCE = 1e-10
+
+# A percentile bootstrap over whole pair groups needs enough groups to have
+# distinct resamples; below this count the interval is not reported at all.
+MIN_CONFIDENCE_PAIR_GROUPS = 5
 
 
 @dataclass
@@ -266,8 +274,9 @@ def _confidence_interval(
     point: float | None,
     samples: list[float],
     bootstrap_samples: int,
+    pair_groups: int,
 ) -> tuple[float | None, float | None]:
-    if point is None or bootstrap_samples <= 0:
+    if point is None or bootstrap_samples <= 0 or pair_groups < MIN_CONFIDENCE_PAIR_GROUPS:
         return None, None
     if not samples:
         return point, point
@@ -359,7 +368,8 @@ def estimate_reference_ratings(
     have mean ``anchor`` and are independent of input order.  Invalid games
     are ignored; duplicate transcripts count once, with dropped records
     reported in ``duplicate_games``.  Players without any valid game get
-    ``rating=None`` and zero effective games.
+    ``rating=None`` and zero effective games.  A player with fewer than
+    ``MIN_CONFIDENCE_PAIR_GROUPS`` pair groups gets no confidence interval.
     """
     _validate_bootstrap_samples(bootstrap_samples)
     anchor = float(anchor)
@@ -418,10 +428,20 @@ def estimate_reference_ratings(
         seed,
     )
 
+    pair_groups: dict[str, set[str]] = defaultdict(set)
+    for game in kept_sorted:
+        pair_groups[game.white_id].add(game.pair_id)
+        pair_groups[game.black_id].add(game.pair_id)
+
     for player_id in active_players:
         rating = anchor + full_offsets[player_id]
         bootstrap_ratings = [anchor + value for value in bootstrap_values[player_id]]
-        ci_low, ci_high = _confidence_interval(rating, bootstrap_ratings, bootstrap_samples)
+        ci_low, ci_high = _confidence_interval(
+            rating,
+            bootstrap_ratings,
+            bootstrap_samples,
+            len(pair_groups[player_id]),
+        )
         results[player_id] = RatingEstimate(
             player_id=player_id,
             rating=rating,
@@ -500,7 +520,8 @@ def estimate_candidate_rating(
     prior for the candidate is centred on the mean frozen rating of its
     considered opponents, which keeps the estimate translation-equivariant
     and finite even for an all-win or all-loss record.  The 95% interval
-    resamples whole ``pair_id`` groups deterministically.
+    resamples whole ``pair_id`` groups deterministically and is omitted when
+    fewer than ``MIN_CONFIDENCE_PAIR_GROUPS`` groups are available.
     """
     _validate_bootstrap_samples(bootstrap_samples)
     game_list = list(games)
@@ -553,13 +574,14 @@ def estimate_candidate_rating(
     observations = [(frozen[opponent] - center, outcome) for _, opponent, outcome in kept_items]
     rating = center + _fit_candidate_offset(observations)
 
+    by_pair: dict[str, list[tuple[RatingGame, str, float]]] = defaultdict(list)
+    for item in kept_items:
+        by_pair[item[0].pair_id].append(item)
+    groups = [by_pair[pair_id] for pair_id in sorted(by_pair)]
+    group_count = len(groups)
+
     bootstrap_ratings: list[float] = []
     if bootstrap_samples > 0:
-        by_pair: dict[str, list[tuple[RatingGame, str, float]]] = defaultdict(list)
-        for item in kept_items:
-            by_pair[item[0].pair_id].append(item)
-        groups = [by_pair[pair_id] for pair_id in sorted(by_pair)]
-        group_count = len(groups)
         rng = random.Random(seed)
         for _ in range(bootstrap_samples):
             counts = _resample_counts(group_count, rng)
@@ -581,7 +603,12 @@ def estimate_candidate_rating(
             boot_offset = _fit_candidate_offset(boot_observations)
             bootstrap_ratings.append(boot_center + boot_offset)
 
-    ci_low, ci_high = _confidence_interval(rating, bootstrap_ratings, bootstrap_samples)
+    ci_low, ci_high = _confidence_interval(
+        rating,
+        bootstrap_ratings,
+        bootstrap_samples,
+        group_count,
+    )
     return RatingEstimate(
         player_id=candidate_id,
         rating=rating,

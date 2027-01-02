@@ -2,6 +2,8 @@
 
 Status: implemented
 
+> 实现时的历史规格。协议提示词与协议版本以 [ADR 0010](../adr/0010-benchmark-framework-scope.md) 为准：中国象棋提示词已写明 ICCS 坐标约定，协议版本为 `darkboard-blind-xiangqi-v2`；国际象棋提示词与消息不再逐字保持不变。
+
 ## Problem Statement
 
 评测者目前只能在 Darkboard 中运行国际象棋 Blind Match 并获得 Elo Rating，无法用同一套纯文字盲棋协议评价 AI 在中国象棋中的规则遵循、状态记忆、文字理解与决策综合表现。评测者需要在不改变既有国际象棋协议、历史数据与评分结果的前提下，从 HTML Web Console 启动中国象棋对局、观看与回放真实棋盘、建立独立的中国象棋 Reference Pool 与评分版本，并在排行榜中把国际象棋与中国象棋两个独立分数并排展示；尚未实现规则与评分的围棋只显示“暂无评分”。AI Player 仍必须只通过连续文字对话完成对局，不能看到棋盘、FEN、合法着法列表或局面摘要。

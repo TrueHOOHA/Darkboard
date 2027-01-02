@@ -53,6 +53,9 @@ def build_leaderboard_view(
         options = versions_by_kind[kind]
         return options[0] if options else None
 
+    def is_current(version: RatingVersionRecord) -> bool:
+        return version.protocol_version == game_spec(version.game_kind).protocol_version
+
     columns: list[dict[str, Any]] = []
     for kind in game_kinds:
         spec = game_spec(kind)
@@ -70,6 +73,7 @@ def build_leaderboard_view(
                 ),
                 "calibrating": version is not None and version.status == "calibrating",
                 "ready": version is not None and version.status == "ready",
+                "retired": version is not None and not is_current(version),
                 "param": f"{kind.value}_version",
                 "compact_kind": kind.value,
             }
@@ -77,7 +81,7 @@ def build_leaderboard_view(
 
     evaluation_versions: list[dict[str, Any]] = []
     for version in data.versions:
-        if version.status != "ready":
+        if version.status != "ready" or not is_current(version):
             continue
         references = data.reference_ratings.get(version.id)
         if not references:

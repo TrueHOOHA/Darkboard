@@ -5,3 +5,5 @@ Darkboard 的围棋 **Game Kind** 需要在不引入人类裁判或死子协商�
 ## Consequences
 
 围棋的协议版本固定为 `darkboard-blind-go-v1`，新增自然终止原因 `scoring`，并让 **Community Submission** 的离线重放校验接受该原因；`pass` 是计入 **Move History** 的正式着法，事件快照使用 `B`/`W`/`.` 的 19 行局面格式。长度上限成为 **Game Kind** 契约的一部分（围棋 600 着，国际象棋与中国象棋保持 300 着）。未来改变棋盘路数、贴目或劫争规则必须视为棋规变化，创建新的协议版本与 **Public Rating Version**。
+
+2027-01-02 更新：围棋协议版本已升到 `darkboard-blind-go-v2`（规则提示写明坐标约定），v1 已退役，归档版本仍按冻结时的 v1 加载；**Community Submission** 的离线校验已由 [ADR 0010](0010-benchmark-framework-scope.md) 移除。棋规本身未变。

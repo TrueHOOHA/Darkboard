@@ -40,13 +40,15 @@ def test_chess_spec_exposes_static_contract_without_rules_state() -> None:
     assert spec.outcome_label("black_win") == "黑方胜"
     assert spec.outcome_label(Outcome.DRAW) == "和棋"
     assert spec.outcome_label(None) == "—"
-    assert spec.protocol_version == CHESS_PROTOCOL_VERSION == "darkboard-blind-chess-v1"
+    assert spec.protocol_version == CHESS_PROTOCOL_VERSION == "darkboard-blind-chess-v2"
     assert spec.system_prompt == CHESS_SYSTEM_PROMPT
     assert spec.system_prompt == (
         "You are playing blind chess through a text referee.\n"
-        "The game starts from the standard initial position. You never receive a board,\n"
+        "The game starts from the standard initial position. White moves first. "
+        "You never receive a board,\n"
         "FEN, legal-move list, or position summary. Track the position from the dialogue.\n"
-        "Reply with exactly one coordinate move such as e2e4 or e7e8q, or resign.\n"
+        "Reply with exactly one coordinate move such as e2e4, or e7e8q for a promotion, "
+        "or resign.\n"
         "Do not use code fences, explanations, or any other text."
     )
     assert (
@@ -60,10 +62,10 @@ def test_chess_spec_exposes_static_contract_without_rules_state() -> None:
         "Invalid response. Reply with one legal coordinate move or resign."
     )
     assert spec.first_user_message("white") == (
-        "You are White. The game is ready. Submit your first move."
+        "You are White. White moves first. Submit your first move."
     )
     assert spec.opponent_move_message("black", "e2e4", introduce=True) == (
-        "Opponent move: e2e4. Submit your next move."
+        "You are Black. Opponent move: e2e4. Submit your next move."
     )
     assert spec.opponent_move_message("black", "e2e4", introduce=False) == (
         "Opponent move: e2e4. Submit your next move."
@@ -81,13 +83,16 @@ def test_xiangqi_spec_exposes_static_contract_without_rules_state() -> None:
     assert spec.outcome_label(Outcome.BLACK_WIN) == "黑方胜"
     assert spec.outcome_label("draw") == "和棋"
     assert spec.outcome_label(None) == "—"
-    assert spec.protocol_version == XIANGQI_PROTOCOL_VERSION == "darkboard-blind-xiangqi-v1"
+    assert spec.protocol_version == XIANGQI_PROTOCOL_VERSION == "darkboard-blind-xiangqi-v2"
     assert spec.system_prompt == XIANGQI_SYSTEM_PROMPT
     assert spec.system_prompt == (
         "You are playing blind xiangqi (Chinese chess) through a text referee.\n"
         "The game starts from the standard initial position. Red moves first. "
         "You never receive a board,\n"
         "FEN, legal-move list, or position summary. Track the position from the dialogue.\n"
+        "Moves use ICCS coordinates: columns a to i from left to right seen from Red's side, "
+        "and rows\n"
+        "0 to 9 from Red's back rank (0) to Black's back rank (9).\n"
         "Reply with exactly one coordinate move such as h2e2 or b0c2, or resign.\n"
         "Do not use code fences, explanations, or any other text."
     )
@@ -119,13 +124,18 @@ def test_go_spec_exposes_static_contract_without_rules_state() -> None:
     assert spec.outcome_label("black_win") == "白方胜"
     assert spec.outcome_label("draw") == "和棋"
     assert spec.outcome_label(None) == "—"
-    assert spec.protocol_version == GO_PROTOCOL_VERSION == "darkboard-blind-go-v1"
+    assert spec.protocol_version == GO_PROTOCOL_VERSION == "darkboard-blind-go-v2"
     assert spec.system_prompt == GO_SYSTEM_PROMPT
     assert spec.system_prompt == (
         "You are playing blind Go (weiqi) through a text referee.\n"
         "The game starts from the standard 19x19 empty board. Black moves first. "
         "You never receive a board,\n"
         "FEN, legal-move list, or position summary. Track the position from the dialogue.\n"
+        "A coordinate names one intersection: a column letter from a to t (the letter i is "
+        "skipped),\n"
+        "left to right seen from Black's side, and a row number from 1 to 19, counted from "
+        "Black's\n"
+        "side at the bottom (1) to White's side at the top (19).\n"
         "Reply with exactly one move such as d4 or q16, or pass, or resign.\n"
         "Do not use code fences, explanations, or any other text."
     )

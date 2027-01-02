@@ -14,7 +14,6 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, SecretStr
 
 from darkboard.benchmark import (
-    BENCHMARK_VERSION_PREFIX,
     BenchmarkCatalog,
     BenchmarkError,
     BenchmarkErrorCode,
@@ -24,7 +23,7 @@ from darkboard.domain import GameKind
 from darkboard.game_rules import GAME_SPECS, game_spec
 from darkboard.leaderboard_view import LeaderboardData, build_leaderboard_view
 from darkboard.openai_player import DEFAULT_MAX_TOKENS
-from darkboard.runner import MatchRunner
+from darkboard.runner import DEFAULT_PAIRS_PER_REFERENCE, MatchRunner
 from darkboard.storage.records import (
     MatchOrigin,
     PlayerRecord,
@@ -37,34 +36,27 @@ PACKAGE_DIR = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=PACKAGE_DIR / "templates")
 TEMPLATES.env.globals["game_spec"] = game_spec
 TEMPLATES.env.globals["default_max_tokens"] = DEFAULT_MAX_TOKENS
+TEMPLATES.env.globals["default_pairs_per_reference"] = DEFAULT_PAIRS_PER_REFERENCE
 MATRIX_GAME_KINDS = tuple(GAME_SPECS)
 
 _BENCHMARK_ERROR_MESSAGES = {
-    BenchmarkErrorCode.INVALID_DATA: "结果数据或本地配置不符合基准规则。",
+    BenchmarkErrorCode.INVALID_DATA: "本地配置或基准目录不符合基准规则。",
     BenchmarkErrorCode.FORBIDDEN_FIELD: "包含禁止或未知字段。",
     BenchmarkErrorCode.REFERENCE_CONFIG_MISMATCH: (
         "参考 AI Player 的模型或生成参数与公开参考配置不一致。"
     ),
-    BenchmarkErrorCode.MISSING_REFERENCE_COVERAGE: (
-        "每个参考 AI 至少需要一组已完成的 Paired Match。"
-    ),
     BenchmarkErrorCode.NO_BENCHMARK_GAMES: (
-        "尚未找到符合条件的基准对局，请先完成基准 Paired Match。"
+        "尚未找到符合条件的校准对局，请先完成校准 Paired Match。"
     ),
     BenchmarkErrorCode.UNKNOWN_VERSION: "未知的 Public Rating Version。",
-    BenchmarkErrorCode.ARCHIVED_VERSION: (
-        "该 Public Rating Version 已归档，不能用于基准对局或成绩发布。"
-    ),
+    BenchmarkErrorCode.ARCHIVED_VERSION: ("该 Public Rating Version 已归档，不能用于基准对局。"),
     BenchmarkErrorCode.UNREPRODUCIBLE_REFERENCE: (
         "参考模型必须写明量化规格，且不能使用 latest 浮动别名。"
     ),
     BenchmarkErrorCode.PROTOCOL_MISMATCH: "协议版本与 Public Rating Version 不一致。",
     BenchmarkErrorCode.GAME_KIND_MISMATCH: "棋种与 Public Rating Version 不一致或不受支持。",
-    BenchmarkErrorCode.DISPLAY_NAME_INVALID: "公开显示名不合法。",
-    BenchmarkErrorCode.MODEL_LABEL_INVALID: "Public Model Label 不合法。",
     BenchmarkErrorCode.CANDIDATE_INVALID: "候选 AI Player 不存在，或同时被用作参考 AI Player。",
     BenchmarkErrorCode.REFERENCE_BINDING: "参考 AI 绑定不完整，或与公开参考配置不一致。",
-    BenchmarkErrorCode.SCHEMA_VERSION: "结果文件 schema_version 不受支持。",
 }
 
 
@@ -101,18 +93,20 @@ class BenchmarkMatchRequest(BaseModel):
     public_rating_version: str
     candidate_id: str
     reference_player_ids: dict[str, str]
+    pairs_per_reference: int = Field(default=DEFAULT_PAIRS_PER_REFERENCE, ge=1, le=100)
 
 
 class CalibrationRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     player_ids: list[str] = Field(min_length=2)
     game_kind: str = GameKind.CHESS.value
+    pairs_per_matchup: int = Field(default=1, ge=1, le=1000)
 
 
 class EvaluationRequest(BaseModel):
     rating_version_id: str
     candidate_id: str
-    pairs_per_reference: int = Field(default=1, ge=1, le=1000)
+    pairs_per_reference: int = Field(default=DEFAULT_PAIRS_PER_REFERENCE, ge=1, le=1000)
 
 
 def create_app(
@@ -120,13 +114,13 @@ def create_app(
     *,
     benchmark_catalog: BenchmarkCatalog | Path | None = None,
 ) -> FastAPI:
-    store = Store(Path(data_dir))
     if isinstance(benchmark_catalog, BenchmarkCatalog):
         catalog = benchmark_catalog
     elif benchmark_catalog is not None:
         catalog = BenchmarkCatalog.from_file(benchmark_catalog)
     else:
         catalog = BenchmarkCatalog.load_default()
+    store = Store(Path(data_dir))
     benchmark = BenchmarkService(catalog)
     api_keys: dict[str, str] = {}
     runner = MatchRunner(store, api_keys)
@@ -165,11 +159,7 @@ def create_app(
     async def leaderboard(request: Request) -> HTMLResponse:
         players = tuple(store.players.list_all())
         all_versions = tuple(store.ratings.list_versions())
-        versions = tuple(
-            version
-            for version in all_versions
-            if not version.name.startswith(BENCHMARK_VERSION_PREFIX)
-        )
+        versions = all_versions
         view = build_leaderboard_view(
             LeaderboardData(
                 players=players,
@@ -372,7 +362,10 @@ def create_app(
             if candidate is None:
                 raise HTTPException(status_code=404, detail="AI Player 不存在。")
             if candidate.id in payload.reference_player_ids.values():
-                raise BenchmarkError("candidate AI Player cannot also be a reference AI Player")
+                raise BenchmarkError(
+                    "candidate AI Player cannot also be a reference AI Player",
+                    BenchmarkErrorCode.CANDIDATE_INVALID,
+                )
             local_version = benchmark.ensure_local_reference_version(
                 store,
                 public_rating_version_id=payload.public_rating_version,
@@ -393,7 +386,7 @@ def create_app(
         batch = runner.start_evaluation(
             rating_version_id=local_version.id,
             candidate_id=candidate.id,
-            pairs_per_reference=1,
+            pairs_per_reference=payload.pairs_per_reference,
         )
         records = store.matches.for_batch(batch.id)
         return {
@@ -420,6 +413,7 @@ def create_app(
                 name=name,
                 player_ids=player_ids,
                 game_kind=game_kind,
+                pairs_per_matchup=payload.pairs_per_matchup,
             )
         except sqlite3.IntegrityError:
             raise HTTPException(status_code=409, detail="该评分版本名称已存在。") from None

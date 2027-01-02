@@ -1,6 +1,6 @@
 # Darkboard
 
-Darkboard（暗弈）是一个以公开基准发布的 AI 综合能力评测项目。它用纯文字盲棋协议与固定棋规定义对局，通过版本化 **Public Reference Pools**、**Benchmark Results** 与静态 **Benchmark Leaderboard** 评价 AI。长期覆盖国际象棋、围棋和中国象棋，首个完整对局闭环采用国际象棋。
+Darkboard（暗弈）是一个 AI 盲棋评测框架。它用纯文字盲棋协议与固定棋规定义对局，通过版本化 **Public Reference Pools** 与本地 **Elo Rating** 评价 AI。长期覆盖国际象棋、围棋和中国象棋，首个完整对局闭环采用国际象棋。
 
 ## Language
 
@@ -9,7 +9,7 @@ Darkboard（暗弈）是一个以公开基准发布的 AI 综合能力评测项�
 _Avoid_: 暗对弈、暗棋、盲棋评测（作为项目名称）
 
 **AI Player**:
-模型版本、提示词和运行参数固定的受测 AI 配置。主排行榜只比较 **AI Player** 之间的对局，不把人类成绩混入其中。
+模型版本、提示词和运行参数固定的受测 AI 配置。评分只比较 **AI Player** 之间的对局，不把人类成绩混入其中。
 _Avoid_: 模型、智能体（在未特指完整受测配置时）
 
 **Blind Match**:
@@ -48,12 +48,12 @@ _Avoid_: 单盘比较
 _Avoid_: 临时对手、跨版本混排、跨棋种共享对手池
 
 **Public Reference Pool**:
-属于单一 **Game Kind** 的公开固定 **Reference Pool**，由开放权重、声明明确量化规格并使用固定模型标识的公开锁定 **AI Player** 组成，第三方可以在本地复现；其参考分以平均分 1500 冻结，作为 **Benchmark Result** 的共同尺子。非归档版本不得使用 `unspecified` 量化或浮动 `latest` 模型别名。
+属于单一 **Game Kind** 的公开固定 **Reference Pool**，由开放权重、声明明确量化规格并使用固定模型标识的公开锁定 **AI Player** 组成，第三方可以在本地复现；其参考分以平均分 1500 冻结，作为候选评分的共同尺子。非归档版本不得使用 `unspecified` 量化或浮动 `latest` 模型别名。
 _Avoid_: 私有参考池、贡献者自定义锚点、跨棋种参考池
 
 **Public Rating Version**:
-对应一个 **Public Reference Pool** 与固定评分规则的公开评分版本；棋规、参考池或评分规则变化产生新版本，已有 **Benchmark Result** 保留在原版本中。已发布版本不可原地修改；标记为 `archived` 的版本保留在目录中供审计，其 **Benchmark Result** 仍可留在仓库中校验但不展示，版本从 **Benchmark Leaderboard** 与本地 **Web Console** 的公开基准页面隐藏。
-_Avoid_: 跨版本混排、原地修改已发布参考池、修改归档版本
+对应一个 **Public Reference Pool** 与固定评分规则的公开评分版本；棋规、参考池、模型或协议变化产生新版本。已冻结版本不可原地修改；标记为 `archived` 的版本保留在目录中供审计，并从本地 **Web Console** 的公开基准页面隐藏。
+_Avoid_: 跨版本混排、原地修改已冻结参考池、修改归档版本
 
 **Match Record**:
 一盘 **Blind Match** 的完整可审计记录，包括文字对局、受测配置、异常和 **Match Result**；它用于复核与重算，不产生过程质量分。
@@ -76,7 +76,7 @@ _Avoid_: 数目法、死子协商、地盘计分
 _Avoid_: 和棋、AI 判负
 
 **Web Console**:
-Darkboard 的本地基准运行界面，以本地 HTML 提供 **AI Player** 配置、对局启动、**Elo Rating** 排行榜、对局列表、**Spectator View** 和公开基准运行页面（`/benchmark`），不提供命令行业务界面或公网提交界面。
+Darkboard 的本地基准运行界面，以本地 HTML 提供 **AI Player** 配置、对局启动、**Elo Rating** 评分、对局列表、**Spectator View** 和公开基准运行页面（`/benchmark`），不提供命令行业务界面或公网提交界面。
 _Avoid_: CLI 管理、公网控制台、在线评测服务
 
 **Spectator View**:
@@ -86,15 +86,3 @@ _Avoid_: AI 局面提示、棋力分析评分、隐藏推理展示
 **Duplicate Match**:
 与另一盘 **Blind Match** 属于相同 **Game Kind**、评分版本命名空间、用途和有序双方，并具有完全相同文字对局内容的重复记录；原始 **Match Record** 全部保留，但每组重复内容只计一次评分证据。
 _Avoid_: 独立样本、无效对局、跨棋种重复
-
-**Public Model Label**:
-维护者发布 **Benchmark Result** 时记录的公开展示名称，用于 **Benchmark Leaderboard**；与本地保密的模型、端点与生成参数配置解耦。
-_Avoid_: 本地模型配置、端点地址、密钥标识
-
-**Benchmark Result**:
-由维护者针对单一 **Game Kind** 与 **Public Rating Version** 发布的脱敏对局结果集合，写入 `results/<public-rating-version-id>/<model-slug>.json`；只包含公开显示名、**Public Model Label**、对 **Public Reference Pool** 的有效 **Match Result** 与着法记录，不包含本地 AI 配置、端点、密钥、生成参数、对话文本或本地 ID。
-_Avoid_: 本地配置备份、完整 **Match Record** 上传、密钥提交、自助 PR 提交
-
-**Benchmark Leaderboard**:
-由维护者发布的 **Benchmark Result** 生成、按 **Game Kind** 与 **Public Rating Version** 独立展示的公开 **Elo Rating** 排行榜；每份 **Benchmark Result** 为独立一行，参考模型单列为锚点且不参与排名，归档版本不展示，不跨棋种或跨评分版本合并。
-_Avoid_: 跨棋种总榜、在线对战平台、实时评测服务

@@ -1,5 +1,7 @@
 # 基准发布采用维护者结果与静态排行榜
 
+本文的维护者结果发布与静态排行榜已由 [ADR 0010](0010-benchmark-framework-scope.md) 取代；版本化参考池、可复现性规则与归档语义仍然适用。
+
 本文取代 [ADR 0007](0007-community-leaderboard.md) 的 PR 提交与自助提交流程，保留其脱敏结果边界与离线校验原则。Darkboard（暗弈）以公开基准发布：固定盲棋文字协议与棋规、版本化 **Public Reference Pools**、作为本地运行界面的 **Web Console**、维护者发布的 **Benchmark Results**，以及由 `.github/workflows/benchmark-pages.yml` 从 `results/` 生成的 GitHub Pages 静态 **Benchmark Leaderboard**。仓库不再接受自助 PR 提交：读者可以在本地运行基准并在公开 GitHub 仓库开 issue 提出候选，**Benchmark Result** 由维护者通过 `python -m darkboard.benchmark_ci publish-result` 写入 `results/<public-rating-version-id>/<model-slug>.json`，再随仓库提交发布。
 
 新版本的 **Public Reference Pool** 必须可复现：每个参考 **AI Player** 必须声明明确的量化规格，不能使用 `unspecified`，并使用固定模型标识，不能使用浮动 `latest` 别名。`verify_public_benchmark_version` 对非归档版本检查这两项。已发布的 `chess-sxzq3-v1`、`xiangqi-sxzq3-v1` 与 `go-sxzq3-v1` 使用网关托管模型标识 `aliyun/deepseek-v4-flash` 与 `cloud/glm-latest`，量化为 `unspecified`，外部读者无法复现。三者在 `src/darkboard/benchmark_data/benchmarks.json` 中标记为 `archived`，保留在目录中供审计，但从静态排行榜和本地 **Web Console** 的公开基准页面隐藏。
